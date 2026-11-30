@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -116,4 +117,37 @@ fun SmallButton(text: String, onClick: () -> Unit, enabled: Boolean = true, fill
     val pad = PaddingValues(horizontal = 14.dp); val m = Modifier.height(34.dp)
     if (filled) Button(onClick, m, enabled, contentPadding = pad) { Text(text, fontSize = 13.sp) }
     else OutlinedButton(onClick, m, enabled, contentPadding = pad) { Text(text, fontSize = 13.sp) }
+}
+
+// ---------- icon-first actions: icon only, 1–2 word title shown on long-press ----------
+
+/** Icon-only action. The title is the accessibility label and appears as a tooltip on long-press. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IconAction(icon: ImageVector, title: String, enabled: Boolean = true, filled: Boolean = false, tint: Color = Color.Unspecified, onClick: () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(title) } },
+        state = rememberTooltipState(),
+    ) {
+        if (filled) FilledTonalIconButton(onClick, enabled = enabled) { Icon(icon, title) }
+        else IconButton(onClick, enabled = enabled) { Icon(icon, title, tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.primary else tint) }
+    }
+}
+
+/** Icon-only action for a [Probe]: spinner while running, tinted by the last outcome. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IconProbeAction(icon: ImageVector, title: String, probe: Probe, enabled: Boolean = true, onClick: () -> Unit) {
+    val tint = when (probe.outcome?.kind) { Kind.OK -> Good; Kind.WARN -> Warn; Kind.FAIL -> Bad; null -> MaterialTheme.colorScheme.primary }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(title) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick, enabled = enabled && !probe.running) {
+            if (probe.running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(icon, title, tint = tint)
+        }
+    }
 }

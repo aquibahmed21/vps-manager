@@ -176,8 +176,6 @@ private fun serializeTurnJson(list: List<TurnEntry>): String =
 private fun iceConfigToJson(prefs: Prefs): String = JSONObject().apply {
     put("stunServers", JSONArray(prefs.stunServersJson.ifBlank { "[]" }))
     put("turnServers", JSONArray(prefs.turnServersJson.ifBlank { "[]" }))
-    if (prefs.cfTurnKeyId.isNotBlank()) put("cfTurnKeyId", prefs.cfTurnKeyId)
-    if (prefs.cfTurnApiToken.isNotBlank()) put("cfTurnApiToken", prefs.cfTurnApiToken)
 }.toString(2)
 
 /**
@@ -189,8 +187,6 @@ private fun mergeIcePreset(
     obj: JSONObject,
     stunList: MutableList<String>,
     turnList: MutableList<TurnEntry>,
-    setCfKey: (String) -> Unit,
-    setCfToken: (String) -> Unit,
 ): Pair<Int, Int> {
     var addedStun = 0
     var addedTurn = 0
@@ -212,8 +208,6 @@ private fun mergeIcePreset(
     for (entry in newTurn) {
         if (entry.urls !in existingTurnUrls) { turnList.add(entry); addedTurn++ }
     }
-    obj.optString("cfTurnKeyId").takeIf { it.isNotBlank() }?.also { setCfKey(it) }
-    obj.optString("cfTurnApiToken").takeIf { it.isNotBlank() }?.also { setCfToken(it) }
     return addedStun to addedTurn
 }
 
@@ -222,9 +216,6 @@ private fun mergeIcePreset(
 @Composable
 private fun VoipSettings(prefs: Prefs, tokenProbe: Probe) {
     val ctx = LocalContext.current
-
-    var cfKeyId by remember { mutableStateOf(prefs.cfTurnKeyId) }
-    var cfToken by remember { mutableStateOf(prefs.cfTurnApiToken) }
 
     val stunList = remember { androidx.compose.runtime.mutableStateListOf<String>().also { it.addAll(parseStunJson(prefs.stunServersJson)) } }
     val turnList = remember { androidx.compose.runtime.mutableStateListOf<TurnEntry>().also { it.addAll(parseTurnJson(prefs.turnServersJson)) } }
@@ -253,7 +244,7 @@ private fun VoipSettings(prefs: Prefs, tokenProbe: Probe) {
                 }
                 importMsg = "${presets.size} presets loaded — select below"
             } else {
-                val (addedStun, addedTurn) = mergeIcePreset(root, stunList, turnList, { cfKeyId = it }, { cfToken = it })
+                val (addedStun, addedTurn) = mergeIcePreset(root, stunList, turnList)
                 prefs.stunServersJson = serializeStunJson(stunList)
                 prefs.turnServersJson = serializeTurnJson(turnList)
                 importMsg = "Merged: +$addedStun STUN, +$addedTurn TURN"
@@ -318,39 +309,10 @@ private fun VoipSettings(prefs: Prefs, tokenProbe: Probe) {
         }, filled = true)
     }
 
-    // Cloudflare TURN
-    Panel("Cloudflare TURN (recommended)") {
-        Text(
-            "Free relay service for calls behind firewalls. Create a TURN key at dash.cloudflare.com → Calls → TURN, then paste the Key ID and an API token with 'Cloudflare Calls: TURN Edit' permission. Takes effect after restart.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        var showCfToken by remember { mutableStateOf(false) }
-        var cfSaved by remember { mutableStateOf(false) }
-        LaunchedEffect(cfSaved) { if (cfSaved) { delay(2000); cfSaved = false } }
-        OutlinedTextField(
-            cfKeyId, { cfKeyId = it; cfSaved = false },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("TURN Key ID", fontSize = 12.sp) },
-            placeholder = { Text("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", fontSize = 13.sp) },
-            textStyle = TextStyle(fontSize = 13.sp),
-        )
-        OutlinedTextField(
-            cfToken, { cfToken = it; cfSaved = false },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("API Token", fontSize = 12.sp) },
-            textStyle = TextStyle(fontSize = 13.sp),
-            visualTransformation = if (showCfToken) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = { TextButton({ showCfToken = !showCfToken }) { Text(if (showCfToken) "Hide" else "Show", fontSize = 12.sp) } },
-        )
-        SmallButton(if (cfSaved) "Saved ✓" else "Save", {
-            prefs.cfTurnKeyId = cfKeyId; prefs.cfTurnApiToken = cfToken; cfSaved = true
-        }, filled = true)
-    }
-
     // STUN servers list
     Panel("STUN servers") {
         Text(
-            "STUN discovers your public IP/port. Add multiple for failover. First entry is tried first. If Cloudflare TURN is configured above these are ignored.",
+            "STUN discovers your public IP/port. Add multiple for failover. First entry is tried first.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         var addingStun by remember { mutableStateOf(false) }
@@ -502,6 +464,42 @@ private fun VoipSettings(prefs: Prefs, tokenProbe: Probe) {
         }, filled = true, enabled = !turnSaved)
     }
 
+    // Reachability check: live status of every STUN and TURN server in the lists above
+    Panel("Test STUN & TURN") {
+        Text(
+            "Checks each server above from this phone. STUN: is it answering, and what is your public address? TURN: does it answer, and can it allocate a relay (needs a username and credential). Tests the lists as shown, so save first if you changed them.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        var checks by remember { mutableStateOf<List<IceCheck>?>(null) }
+        var testing by remember { mutableStateOf(false) }
+        val testScope = rememberCoroutineScope()
+        val hasServers = stunList.isNotEmpty() || turnList.isNotEmpty()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (testing) "Testing…" else if (hasServers) "" else "Add a server first", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconAction(Icons.Filled.NetworkCheck, "Test all", filled = true, enabled = hasServers && !testing) {
+                testing = true
+                testScope.launch {
+                    checks = IceProbe.checkAll(stunList.toList(), turnList.map { Triple(it.urls, it.username, it.credential) })
+                    testing = false
+                }
+            }
+        }
+        checks?.forEach { c ->
+            val tint = when (c.kind) { Kind.OK -> Good; Kind.WARN -> Warn; Kind.FAIL -> Bad }
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("●", color = tint, fontSize = 14.sp)
+                Column(Modifier.weight(1f)) {
+                    Text(c.label, style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    Text(c.detail, style = MaterialTheme.typography.bodySmall, color = tint, fontSize = 12.sp)
+                }
+            }
+        }
+        checks?.let { all ->
+            val live = all.count { it.kind == Kind.OK }
+            Text("Fully working: $live of ${all.size} (amber = only partly tested)", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+
     // Import / Export / Presets
     Panel("Import & Export") {
         Text(
@@ -540,7 +538,7 @@ private fun VoipSettings(prefs: Prefs, tokenProbe: Probe) {
                     onClick = {
                         var totalStun = 0; var totalTurn = 0
                         presets.filter { it.selected }.forEach { p ->
-                            val (s, t) = mergeIcePreset(p.obj, stunList, turnList, { cfKeyId = it }, { cfToken = it })
+                            val (s, t) = mergeIcePreset(p.obj, stunList, turnList)
                             totalStun += s; totalTurn += t
                         }
                         prefs.stunServersJson = serializeStunJson(stunList)

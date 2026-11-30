@@ -59,8 +59,6 @@ class NodeService : Service() {
             if (prefs.adminPasswords.isNotBlank()) libc.setenv("ADMIN_PASSWORDS", prefs.adminPasswords,  1)
             if (prefs.stunServersJson.isNotBlank())  libc.setenv("STUN_SERVERS_JSON",   prefs.stunServersJson,  1)
             if (prefs.turnServersJson.isNotBlank())  libc.setenv("TURN_SERVERS_JSON",   prefs.turnServersJson,  1)
-            if (prefs.cfTurnKeyId.isNotBlank())      libc.setenv("CF_TURN_KEY_ID",      prefs.cfTurnKeyId,      1)
-            if (prefs.cfTurnApiToken.isNotBlank())   libc.setenv("CF_TURN_API_TOKEN",   prefs.cfTurnApiToken,   1)
             if (prefs.rootPin.isNotBlank())       libc.setenv("ROOT_PIN",        prefs.rootPin,        1)
             val node = Native.load("node", LibNode::class.java)
 

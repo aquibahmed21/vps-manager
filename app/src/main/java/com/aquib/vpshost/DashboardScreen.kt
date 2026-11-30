@@ -46,6 +46,9 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.12f))) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!st.running) IconAction(Icons.Filled.PlayArrow, "Start server", filled = true) { HostService.start(ctx) }
+                    else IconAction(Icons.Filled.Stop, "Stop server", filled = true) { HostService.stop(ctx) }
+                    Spacer(Modifier.width(12.dp))
                     Surface(shape = androidx.compose.foundation.shape.CircleShape, color = accent, modifier = Modifier.size(40.dp)) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(if (online) Icons.Filled.Check else if (st.running) Icons.Filled.Refresh else Icons.Filled.PlayArrow, null, tint = androidx.compose.ui.graphics.Color.White)
@@ -57,8 +60,6 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (!st.running) Button({ HostService.start(ctx) }, Modifier.fillMaxWidth().height(40.dp)) { Text("Start server", fontSize = 14.sp) }
-                else OutlinedButton({ HostService.stop(ctx) }, Modifier.fillMaxWidth().height(40.dp)) { Text("Stop server", fontSize = 14.sp) }
             }
         }
 
@@ -73,12 +74,14 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
 
         Panel("Public URL") {
             SelectionContainer { Text(url ?: "Not available yet", style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallButton(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(url!!)); copied = true }, enabled = url != null)
-                ProbeButton("Test tunnel", "Testing...", testProbe, enabled = url != null, filled = true) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconAction(if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy, if (copied) "Copied" else "Copy", enabled = url != null) {
+                    clipboard.setText(AnnotatedString(url!!)); copied = true
+                }
+                IconProbeAction(Icons.Filled.NetworkCheck, "Test tunnel", testProbe, enabled = url != null) {
                     scope.launch { testProbe.run { TunnelTester.run(url!!) } }
                 }
-                ProbeButton("Verify repo", "Checking...", verifyProbe, enabled = url != null) {
+                IconProbeAction(Icons.Filled.CloudDone, "Verify repo", verifyProbe, enabled = url != null) {
                     scope.launch { verifyProbe.run { verifyRepo(prefs, url!!) } }
                 }
             }
@@ -105,7 +108,9 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
             StatusRow("Version", st.repoSha.take(7).ifEmpty { "Not downloaded" }, mono = true)
             StatusRow("Version date", niceDate(st.repoDate))
             StatusRow("Auto-check", "Every day at 2:00 am")
-            SmallButton("Check for updates", { HostService.update(ctx) }, enabled = st.running)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                IconAction(Icons.Filled.SystemUpdate, "Check updates", enabled = st.running) { HostService.update(ctx) }
+            }
         }
     }
 }

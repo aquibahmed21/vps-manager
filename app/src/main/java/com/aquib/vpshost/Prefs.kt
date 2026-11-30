@@ -51,10 +51,6 @@ class Prefs(context: Context) {
     var stunServersJson: String get() = p.getString("stun_servers_json", "") ?: ""; set(v) = p.edit().putString("stun_servers_json", v).apply()
     /** JSON array of {urls,username,credential} objects, in priority order. */
     var turnServersJson: String get() = p.getString("turn_servers_json", "") ?: ""; set(v) = p.edit().putString("turn_servers_json", v).apply()
-    /** Cloudflare TURN key ID (from Cloudflare Calls → TURN keys). */
-    var cfTurnKeyId: String get() = p.getString("cf_turn_key_id", "") ?: ""; set(v) = p.edit().putString("cf_turn_key_id", v.trim()).apply()
-    /** Cloudflare API token with Cloudflare Calls: TURN → Edit permission. */
-    var cfTurnApiToken: String get() = p.getString("cf_turn_api_token", "") ?: ""; set(v) = p.edit().putString("cf_turn_api_token", v.trim()).apply()
 
     // ── Family module ─────────────────────────────────────────────────────────
     /** Master PIN that unlocks the family database. */
