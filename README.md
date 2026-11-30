@@ -27,3 +27,11 @@ The **LLM** tab runs llama.cpp's `llama-server` on the phone. It uses any `.gguf
 
 The app serves a management API on `127.0.0.1:3001`; the Node gateway forwards `/manage/*` to it, so it is reachable through the same tunnel.
 Every call needs `Authorization: Bearer <admin token>` (Settings > Remote access shows and rotates it). It covers status, logs, file browsing/deleting, and server/LLM control. See `../05-remote-manager-app/README.md` for the endpoint list.
+
+## Connectivity tests (Settings → VoIP)
+
+- **Test all** checks every STUN and TURN server in the list from this phone. A STUN server should answer with this phone's public address. A TURN server should answer its authentication challenge, and with a username and credential it also makes a test allocation, which is released at once.
+- Results are per server: green (working), amber (only partly tested, for example TCP or TLS entries) or red (failed, with the reason).
+- Cloudflare TURN was removed in v0.6.0. Relay servers are the STUN and TURN entries you add yourself.
+
+Version history: 0.6.0 added the connectivity test and removed Cloudflare TURN; icon-first actions on the dashboard use a long-press label.
