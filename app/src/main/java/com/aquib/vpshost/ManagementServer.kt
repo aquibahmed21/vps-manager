@@ -141,6 +141,8 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             r.method == "GET" && p == "/fs/read" -> fsRead(r, out)
             r.method == "GET" && p == "/fs/download" -> fsDownload(r, out)
             r.method == "GET" && p == "/fs/stream" -> fsStream(r, out)
+            r.method == "POST" && p == "/fs/write" -> fsWrite(r, out)
+            p.startsWith("/db/") -> dbRoute(r, p, out)
             r.method == "POST" && p == "/fs/delete" -> fsDelete(r, out)
             r.method == "POST" && p == "/fs/mkdir" -> fsMkdir(r, out)
             r.method == "POST" && p == "/fs/rename" -> fsRename(r, out)
@@ -277,4 +279,40 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         if (to.exists()) return err(out, 400, "Target already exists")
         if (f.renameTo(to)) { Telemetry.event("remote", "The Monitor app renamed ${f.name} to ${to.name}."); ok(out) } else err(out, 500, "Could not rename")
     }
+
+    /** Saves edited text (e.g. a .json file) from the Monitor: written to a temp file then renamed, so a dropped connection can't leave half a file. */
+    private fun fsWrite(r: Req, out: OutputStream) {
+        val b = r.json(); val f = resolve(b.optString("path")); if (protectedPath(f)) return err(out, 403, "Not allowed here")
+        if (!f.isFile) return err(out, 404, "Not a file")
+        if (!b.has("text")) return err(out, 400, "Missing text")
+        val tmp = File(f.parentFile, f.name + ".tmp-edit")
+        try {
+            tmp.writeText(b.getString("text"))
+            if (!tmp.renameTo(f)) { f.writeText(b.getString("text")); tmp.delete() }
+        } catch (e: Exception) { tmp.delete(); return err(out, 500, "Could not save: ${e.message}") }
+        HostService.addLog("manage: edited ${f.path}", Lvl.WARN)
+        Telemetry.event("remote", "The Monitor app edited the file ${f.name}.")
+        ok(out)
+    }
+
+    private fun dbRoute(r: Req, p: String, out: OutputStream) {
+        val b = if (r.method == "POST") r.json() else JSONObject()
+        val f = resolve(if (r.method == "POST") b.optString("path") else r.query["path"])
+        if (protectedPath(f)) return err(out, 403, "Not allowed here")
+        val table = if (r.method == "POST") b.optString("table") else r.query["table"] ?: ""
+        try {
+            when {
+                r.method == "GET" && p == "/db/tables" -> json(out, 200, DbTools.tables(f))
+                r.method == "GET" && p == "/db/rows" -> json(out, 200, DbTools.rows(f, table, (r.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 200), (r.query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)))
+                r.method == "POST" && p == "/db/update" -> { DbTools.update(f, table, b.getLong("rowid"), b.getJSONObject("values")); dbLog(f, "edited a row in $table"); ok(out) }
+                r.method == "POST" && p == "/db/insert" -> { val id = DbTools.insert(f, table, b.optJSONObject("values") ?: JSONObject()); dbLog(f, "added a row to $table"); json(out, 200, JSONObject().put("ok", true).put("rowid", id)) }
+                r.method == "POST" && p == "/db/delete" -> { DbTools.delete(f, table, b.getLong("rowid")); dbLog(f, "deleted a row from $table"); ok(out) }
+                r.method == "POST" && p == "/db/sql" -> { val res = DbTools.sql(f, b.optString("sql")); if (res.has("ok")) dbLog(f, "ran an SQL statement"); json(out, 200, res) }
+                else -> err(out, 404, "Unknown endpoint")
+            }
+        } catch (e: DbTools.Bad) { err(out, e.code, e.message ?: "Bad request") }
+        catch (e: Exception) { err(out, 400, e.message ?: "Database error") }
+    }
+
+    private fun dbLog(f: File, what: String) { HostService.addLog("manage: $what in ${f.path}", Lvl.WARN); Telemetry.event("remote", "The Monitor app $what in ${f.name}.") }
 }
