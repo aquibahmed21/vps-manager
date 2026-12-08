@@ -88,7 +88,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
     }
     private fun json(out: OutputStream, code: Int, o: Any) = respond(out, code, o.toString().toByteArray())
     private fun err(out: OutputStream, code: Int, msg: String) = json(out, code, JSONObject().put("error", msg))
-    private fun reason(c: Int) = when (c) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; else -> "Error" }
+    private fun reason(c: Int) = when (c) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 415 -> "Unsupported Media Type"; 416 -> "Range Not Satisfiable"; 206 -> "Partial Content"; 429 -> "Too Many Requests"; else -> "Error" }
 
     private fun authorized(r: Req): Boolean {
         val now = System.currentTimeMillis()
@@ -140,6 +140,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             r.method == "GET" && p == "/fs/list" -> fsList(r, out)
             r.method == "GET" && p == "/fs/read" -> fsRead(r, out)
             r.method == "GET" && p == "/fs/download" -> fsDownload(r, out)
+            r.method == "GET" && p == "/fs/stream" -> fsStream(r, out)
             r.method == "POST" && p == "/fs/delete" -> fsDelete(r, out)
             r.method == "POST" && p == "/fs/mkdir" -> fsMkdir(r, out)
             r.method == "POST" && p == "/fs/rename" -> fsRename(r, out)
@@ -213,6 +214,42 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         val f = resolve(r.query["path"]); if (!f.isFile) return err(out, 404, "Not a file")
         out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: ${f.length()}\r\nContent-Disposition: attachment; filename=\"${f.name.replace("\"", "")}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray())
         f.inputStream().use { it.copyTo(out, 64 * 1024) }; out.flush()
+    }
+
+    /** Plays a media file in place: supports HTTP Range so players can seek without downloading the whole file. */
+    private fun fsStream(r: Req, out: OutputStream) {
+        val f = resolve(r.query["path"]); if (!f.isFile) return err(out, 404, "Not a file")
+        val size = f.length()
+        var start = 0L; var end = size - 1; var partial = false
+        val range = r.headers["range"]
+        if (range != null && range.startsWith("bytes=") && size > 0) {
+            val spec = range.removePrefix("bytes=").substringBefore(',').trim()
+            val a = spec.substringBefore('-').trim(); val b = spec.substringAfter('-', "").trim()
+            val parsed = if (a.isEmpty()) b.toLongOrNull()?.takeIf { it > 0 }?.let { n -> (maxOf(0L, size - n) to size - 1) }
+                else a.toLongOrNull()?.let { s -> s to (if (b.isEmpty()) size - 1 else minOf(b.toLongOrNull() ?: -1L, size - 1)) }
+            if (parsed == null || parsed.first > parsed.second || parsed.first >= size)
+                return respond(out, 416, ByteArray(0), "text/plain", mapOf("Content-Range" to "bytes */$size", "Accept-Ranges" to "bytes"))
+            start = parsed.first; end = parsed.second; partial = true
+        }
+        val len = if (size == 0L) 0L else end - start + 1
+        val head = StringBuilder("HTTP/1.1 ${if (partial) "206 Partial Content" else "200 OK"}\r\n")
+            .append("Content-Type: ${mediaType(f.name)}\r\nContent-Length: $len\r\nAccept-Ranges: bytes\r\n")
+            .append("Content-Disposition: inline; filename=\"${f.name.replace("\"", "")}\"\r\n")
+        if (partial) head.append("Content-Range: bytes $start-$end/$size\r\n")
+        head.append("Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+        out.write(head.toString().toByteArray())
+        if (len > 0) java.io.RandomAccessFile(f, "r").use { raf ->
+            raf.seek(start); val buf = ByteArray(64 * 1024); var left = len
+            while (left > 0) { val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (n < 0) break; out.write(buf, 0, n); left -= n }
+        }
+        out.flush()
+    }
+
+    private fun mediaType(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+        "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mkv" -> "video/x-matroska"; "mov" -> "video/quicktime"
+        "3gp" -> "video/3gpp"; "mp3" -> "audio/mpeg"; "m4a", "aac" -> "audio/mp4"; "ogg", "oga", "opus" -> "audio/ogg"
+        "wav" -> "audio/wav"; "flac" -> "audio/flac"; "amr" -> "audio/amr"
+        else -> "application/octet-stream"
     }
 
     /** Refuses to touch the storage root itself or anything above it. */
