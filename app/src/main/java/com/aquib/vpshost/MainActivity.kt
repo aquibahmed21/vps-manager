@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    DASHBOARD("Dashboard", Icons.Filled.Home),
+    DASHBOARD("Home", Icons.Filled.Home),
     MODELS("LLM", Icons.Filled.Star),
     INSIGHTS("Insights", Icons.Filled.Info),
     USERS("Users", Icons.Filled.People),
