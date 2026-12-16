@@ -10,12 +10,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,13 +33,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    DASHBOARD("Home", Icons.Filled.Home),
-    MODELS("LLM", Icons.Filled.Star),
-    INSIGHTS("Insights", Icons.Filled.Info),
-    USERS("Users", Icons.Filled.People),
-    LOGS("Logs", Icons.AutoMirrored.Filled.List),
-    SETTINGS("Settings", Icons.Filled.Settings),
+private enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
+    HOME("Home", Icons.Filled.Home, Icons.Outlined.Home),
+    LLM("LLM", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    USERS("Users", Icons.Filled.People, Icons.Outlined.People),
+    ACTIVITY("Activity", Icons.Filled.Timeline, Icons.Outlined.Timeline),
+    SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
 
 @Composable
@@ -67,7 +62,7 @@ private fun Root() {
 @Composable
 private fun AppShell() {
     val ctx = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(Tab.DASHBOARD) }
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     // Results live here so they survive switching tabs.
     val testProbe = remember { Probe() }
     val verifyProbe = remember { Probe() }
@@ -78,19 +73,19 @@ private fun AppShell() {
         contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.height(64.dp)) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
                 Tab.values().forEach { t ->
-                    NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { Icon(t.icon, t.label) },
-                        label = { Text(t.label, style = MaterialTheme.typography.labelMedium, fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) }, alwaysShowLabel = true)
+                    val sel = tab == t
+                    NavigationBarItem(selected = sel, onClick = { tab = t }, icon = { Icon(if (sel) t.on else t.off, t.label) },
+                        label = { Text(t.label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }, alwaysShowLabel = true)
                 }
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                Tab.DASHBOARD -> DashboardScreen(testProbe, verifyProbe) { tab = Tab.SETTINGS }
-                Tab.MODELS -> ModelsScreen(llmProbe)
-                Tab.INSIGHTS -> InsightsScreen { h -> Telemetry.query(h) }
+                Tab.HOME -> DashboardScreen(testProbe, verifyProbe) { tab = Tab.SETTINGS }
+                Tab.LLM -> ModelsScreen(llmProbe)
                 Tab.USERS -> { val prefs = remember { Prefs(ctx) }; UsersScreen { method, path, body ->
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         val (code, text) = OwnerApi.call(prefs, method, path, body?.toString())
@@ -98,7 +93,7 @@ private fun AppShell() {
                         if (code !in 200..299) throw Exception(j.optString("error").ifBlank { "Failed ($code)" })
                         j
                     } } }
-                Tab.LOGS -> LogsScreen()
+                Tab.ACTIVITY -> ActivityScreen()
                 Tab.SETTINGS -> SettingsScreen(tokenProbe)
             }
         }

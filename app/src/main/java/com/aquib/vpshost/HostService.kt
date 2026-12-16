@@ -95,6 +95,7 @@ class HostService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { shutdown(); return if (prefs.llmWant) START_STICKY else START_NOT_STICKY }
+            ACTION_UPDATE_RESTART -> scope.launch { doUpdate(forceRestart = true) }
             ACTION_UPDATE -> scope.launch { doUpdate(intent.getBooleanExtra("scheduled", false)) }
             ACTION_LLM_START -> { prefs.llmWant = true; startLlm(); return START_STICKY }
             ACTION_LLM_STOP -> { stopLlm(); if (!prefs.wantRunning) { stopSelf(); return START_NOT_STICKY }; return START_STICKY }
@@ -249,7 +250,7 @@ class HostService : Service() {
         }
     }
 
-    private suspend fun doUpdate(scheduled: Boolean = false) {
+    private suspend fun doUpdate(scheduled: Boolean = false, forceRestart: Boolean = false) {
         status("Updating server code")
         try {
             val before = prefs.repoSha
@@ -264,7 +265,7 @@ class HostService : Service() {
             val v = repo.download({ log(it) })
             Telemetry.event(if (v.sha == before) "info" else "update", if (v.sha == before) "Checked for updates: the server code is already the latest version." else "The server code was updated to version ${v.sha.take(7)}.")
             prefs.repoSha = v.sha; prefs.repoDate = v.date; state.update { it.copy(repoSha = v.sha, repoDate = v.date) }
-            if (v.sha != before) nodeRestartRequested = true
+            if (v.sha != before || forceRestart) nodeRestartRequested = true
         } catch (e: Exception) { log("Update failed: ${e.message}", Lvl.ERROR) }
         status("Running")
     }
@@ -330,6 +331,7 @@ class HostService : Service() {
         @Volatile var tunnelRestartRequested = false
         const val ACTION_STOP = "stop"
         const val ACTION_UPDATE = "update"
+        const val ACTION_UPDATE_RESTART = "update_restart"
         const val ACTION_LLM_START = "llm_start"
         const val ACTION_LLM_STOP = "llm_stop"
         const val ACTION_DL_START = "dl_start"
@@ -352,6 +354,16 @@ class HostService : Service() {
         fun download(c: Context, url: String) = c.startForegroundService(Intent(c, HostService::class.java).setAction(ACTION_DL_START).putExtra("url", url))
         fun cancelDownload(c: Context) = c.startForegroundService(Intent(c, HostService::class.java).setAction(ACTION_DL_CANCEL))
         fun stop(c: Context) { c.startService(Intent(c, HostService::class.java).setAction(ACTION_STOP)) }
+        /** Download the latest server code, then restart the website server even if nothing changed. */
+        fun updateAndRestart(c: Context) { c.startForegroundService(Intent(c, HostService::class.java).setAction(ACTION_UPDATE_RESTART)) }
+        /** Stop the server, tunnel and LLM completely, then start everything again (new public address). */
+        fun freshStart(c: Context) {
+            val app = c.applicationContext; val llm = Prefs(app).llmWant
+            nodeRestartRequested = false; tunnelRestartRequested = false
+            if (llm) llmStop(app)
+            stop(app)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ start(app); if (llm) llmStart(app) }, 4000)
+        }
         fun update(c: Context, scheduled: Boolean = false) { c.startForegroundService(Intent(c, HostService::class.java).setAction(ACTION_UPDATE).putExtra("scheduled", scheduled)) }
     }
 }
