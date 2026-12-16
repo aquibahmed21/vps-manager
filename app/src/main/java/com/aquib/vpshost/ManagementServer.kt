@@ -143,6 +143,12 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             r.method == "GET" && p == "/fs/stream" -> fsStream(r, out)
             r.method == "POST" && p == "/fs/write" -> fsWrite(r, out)
             p.startsWith("/db/") -> dbRoute(r, p, out)
+            p.startsWith("/users/") -> {
+                val sub = p.removePrefix("/users/")
+                val (code, text) = OwnerApi.call(prefs, r.method, sub, if (r.body.isEmpty()) null else String(r.body))
+                if (r.method != "GET" && code in 200..299) remote("changed user access (${r.method} ${sub.substringBefore('/')})")
+                respond(out, code, text.toByteArray())
+            }
             r.method == "POST" && p == "/fs/delete" -> fsDelete(r, out)
             r.method == "POST" && p == "/fs/mkdir" -> fsMkdir(r, out)
             r.method == "POST" && p == "/fs/rename" -> fsRename(r, out)

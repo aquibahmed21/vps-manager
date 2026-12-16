@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -40,6 +41,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     DASHBOARD("Dashboard", Icons.Filled.Home),
     MODELS("LLM", Icons.Filled.Star),
     INSIGHTS("Insights", Icons.Filled.Info),
+    USERS("Users", Icons.Filled.People),
     LOGS("Logs", Icons.AutoMirrored.Filled.List),
     SETTINGS("Settings", Icons.Filled.Settings),
 }
@@ -64,6 +66,7 @@ private fun Root() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppShell() {
+    val ctx = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(Tab.DASHBOARD) }
     // Results live here so they survive switching tabs.
     val testProbe = remember { Probe() }
@@ -88,6 +91,13 @@ private fun AppShell() {
                 Tab.DASHBOARD -> DashboardScreen(testProbe, verifyProbe) { tab = Tab.SETTINGS }
                 Tab.MODELS -> ModelsScreen(llmProbe)
                 Tab.INSIGHTS -> InsightsScreen { h -> Telemetry.query(h) }
+                Tab.USERS -> { val prefs = remember { Prefs(ctx) }; UsersScreen { method, path, body ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val (code, text) = OwnerApi.call(prefs, method, path, body?.toString())
+                        val j = runCatching { org.json.JSONObject(text) }.getOrDefault(org.json.JSONObject())
+                        if (code !in 200..299) throw Exception(j.optString("error").ifBlank { "Failed ($code)" })
+                        j
+                    } } }
                 Tab.LOGS -> LogsScreen()
                 Tab.SETTINGS -> SettingsScreen(tokenProbe)
             }

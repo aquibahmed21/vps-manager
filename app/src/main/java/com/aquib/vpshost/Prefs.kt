@@ -37,6 +37,22 @@ class Prefs(context: Context) {
         set(v) = p.edit().putString("llm_key", v).apply()
 
     // ── VoIP user roles ───────────────────────────────────────────────────────
+    private val dir = context.filesDir
+    /**
+     * Random key shared only with this phone's own Node server (OWNER_KEY); lets the app manage users without a login.
+     * Kept in a file (not SharedPreferences) because Node runs in another process and both must see the same key.
+     */
+    val ownerKey: String get() {
+        val f = java.io.File(dir, "owner.key")
+        fun read() = runCatching { f.readText().trim() }.getOrDefault("").takeIf { it.length >= 32 }
+        read()?.let { return it }
+        val fresh = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        // createNewFile is atomic: only one process wins and writes; the other waits for the content to appear.
+        if (runCatching { f.createNewFile() }.getOrDefault(false)) f.writeText(fresh)
+        repeat(40) { read()?.let { k -> return k }; Thread.sleep(50) }
+        if (f.exists() && f.length() == 0L) f.writeText(fresh)    // the writer died before finishing
+        return read() ?: throw IllegalStateException("could not create the owner key")
+    }
     /** Phone number granted root role in MeshCall (can manage all users). */
     var rootPhone: String get() = p.getString("root_phone", "") ?: ""; set(v) = p.edit().putString("root_phone", v.trim()).apply()
     /** Password for the root account — applied on every server start. Blank = keep existing. */

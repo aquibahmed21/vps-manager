@@ -53,6 +53,7 @@ class NodeService : Service() {
             libc.setenv("FAMILY_DIR", java.io.File(repo.baseDir, "family").path, 1)
             // Credentials and roles configured from the Settings screen.
             val prefs = Prefs(this)
+            libc.setenv("OWNER_KEY", prefs.ownerKey, 1)
             if (prefs.rootPhone.isNotBlank())       libc.setenv("ROOT_PHONE",       prefs.rootPhone,       1)
             if (prefs.rootPassword.isNotBlank())  libc.setenv("ROOT_PASSWORD",    prefs.rootPassword,    1)
             if (prefs.adminPhones.isNotBlank())   libc.setenv("ADMIN_PHONES",     prefs.adminPhones,     1)
