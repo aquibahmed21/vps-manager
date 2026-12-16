@@ -52,6 +52,7 @@ fun ModelsScreen(testProbe: Probe) {
     var selected by remember { mutableStateOf(prefs.llmModel) }
     var key by remember { mutableStateOf(prefs.llmKey) }
     var requireKey by remember { mutableStateOf(prefs.llmRequireKey) }
+    var autoOn by remember { mutableStateOf(prefs.llmAuto) }
     var copied by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var ctxText by remember { mutableStateOf(prefs.llmCtx.toString()) }
@@ -151,6 +152,14 @@ fun ModelsScreen(testProbe: Probe) {
                 fontFamily = if (base != null) FontFamily.Monospace else null) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
+                    Text("Start on demand", style = MaterialTheme.typography.bodyMedium)
+                    Text(if (autoOn) "Starts by itself when a question arrives (the first question waits until it is ready), and stops after 10 minutes without questions." else "Off: you start and stop the model yourself.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(autoOn, { autoOn = it; prefs.llmAuto = it; LlamaManager(ctx) { _, _ -> }.writeConf(key, llm.ready) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     Text("Require API key", style = MaterialTheme.typography.bodyMedium)
                     Text(if (requireKey) "Clients must send Authorization: Bearer <key>." else "Open: anyone with the URL can use the LLM.",
                         style = MaterialTheme.typography.bodySmall, color = if (requireKey) MaterialTheme.colorScheme.onSurfaceVariant else Warn)
@@ -165,8 +174,8 @@ fun ModelsScreen(testProbe: Probe) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ProbeButton("Test prompt", "Asking...", testProbe, enabled = llm.ready, filled = true) {
-                    scope.launch { testProbe.run { testPrompt(base ?: "http://127.0.0.1:${Config.LLM_PORT}/v1", key, base != null) } }
+                ProbeButton("Test prompt", "Asking...", testProbe, enabled = llm.ready || autoOn, filled = true) {
+                    scope.launch { testProbe.run { testPrompt(base ?: "http://127.0.0.1:${Config.SERVER_PORT}/v1", key, base != null) } }
                 }
             }
             ResultBanner("LLM test", testProbe)

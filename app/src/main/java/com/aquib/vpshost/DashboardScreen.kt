@@ -11,14 +11,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -27,9 +24,6 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
     val prefs = remember { Prefs(ctx) }
     val st by HostService.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
     val tokenSet = prefs.githubToken.isNotEmpty()
     val url = st.tunnelUrl
 
@@ -70,20 +64,15 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
             }
         }
 
-        Panel("Server controls") {
+        Panel(null) {
             var confirmFresh by remember { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ControlButton(Icons.Filled.SystemUpdate, "Update & restart", enabled = st.running) { HostService.updateAndRestart(ctx) }
-                if (st.running) ControlButton(Icons.Filled.Stop, "Stop server", tint = Bad) { HostService.stop(ctx) }
-                else ControlButton(Icons.Filled.PlayArrow, "Start server", tint = Good) { HostService.start(ctx) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ControlButton(Icons.Filled.NetworkCheck, "Verify tunnel", enabled = url != null, probe = testProbe) { scope.launch { testProbe.run { TunnelTester.run(url!!) } } }
-                ControlButton(Icons.Filled.CloudDone, "Verify repository", enabled = url != null, probe = verifyProbe) { scope.launch { verifyProbe.run { verifyRepo(ctx, prefs, url!!) } } }
-            }
-            OutlinedButton({ confirmFresh = true }, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Bad.copy(alpha = 0.6f)), colors = ButtonDefaults.outlinedButtonColors(contentColor = Bad)) {
-                Icon(Icons.Filled.RestartAlt, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Stop all & start fresh", fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                ControlIcon(Icons.Filled.SystemUpdate, "Update server code & restart", enabled = st.running) { HostService.updateAndRestart(ctx) }
+                if (st.running) ControlIcon(Icons.Filled.Stop, "Stop server", tint = Bad) { HostService.stop(ctx) }
+                else ControlIcon(Icons.Filled.PlayArrow, "Start server", tint = Good) { HostService.start(ctx) }
+                ControlIcon(Icons.Filled.NetworkCheck, "Verify tunnel", enabled = url != null, probe = testProbe) { scope.launch { testProbe.run { TunnelTester.run(url!!) } } }
+                ControlIcon(Icons.Filled.CloudDone, "Verify repository", enabled = url != null, probe = verifyProbe) { scope.launch { verifyProbe.run { verifyRepo(ctx, prefs, url!!) } } }
+                ControlIcon(Icons.Filled.RestartAlt, "Stop all & start fresh", tint = Bad) { confirmFresh = true }
             }
             ResultBanner("Tunnel test", testProbe)
             ResultBanner("Repository check", verifyProbe)
@@ -94,16 +83,9 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
                 dismissButton = { TextButton({ confirmFresh = false }) { Text("Cancel") } })
         }
 
-        Panel("Public URL") {
-            SelectionContainer { Text(url ?: "Not available yet", style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace) }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconAction(if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy, if (copied) "Copied" else "Copy", enabled = url != null) {
-                    clipboard.setText(AnnotatedString(url!!)); copied = true
-                }
-            }
-        }
-
         Panel("Status") {
+            Text("Public URL", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectionContainer { Text(url ?: "Not available yet", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace) }
             StatusRow("Node server", if (st.nodeUp) "Running on port ${Config.SERVER_PORT}" else "Not running", if (st.nodeUp) Good else Bad)
             StatusRow("LLM", when { st.llm.ready -> "Ready: ${st.llm.model}"; st.llm.running -> "Loading..."; else -> "Stopped" },
                 when { st.llm.ready -> Good; st.llm.running -> Warn; else -> MaterialTheme.colorScheme.outline })
@@ -122,9 +104,6 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
             StatusRow("Version", st.repoSha.take(7).ifEmpty { "Not downloaded" }, mono = true)
             StatusRow("Version date", niceDate(st.repoDate))
             StatusRow("Auto-check", "Every day at 2:00 am")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                IconAction(Icons.Filled.Sync, "Check for updates only", enabled = st.running) { HostService.update(ctx) }
-            }
         }
     }
 }
@@ -153,15 +132,16 @@ private suspend fun verifyRepo(ctx: android.content.Context, prefs: Prefs, curre
     return Outcome(kind, if (kind == Kind.OK) "All good" else if (behind && pointer.kind == Kind.OK) "Code behind" else pointer.title, pointer.detail + "\n" + code)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RowScope.ControlButton(icon: ImageVector, label: String, enabled: Boolean = true, tint: androidx.compose.ui.graphics.Color? = null, probe: Probe? = null, onClick: () -> Unit) {
+private fun ControlIcon(icon: ImageVector, label: String, enabled: Boolean = true, tint: androidx.compose.ui.graphics.Color? = null, probe: Probe? = null, onClick: () -> Unit) {
     val outcomeTint = probe?.outcome?.kind?.let { when (it) { Kind.OK -> Good; Kind.WARN -> Warn; Kind.FAIL -> Bad } }
     val color = tint ?: outcomeTint ?: MaterialTheme.colorScheme.primary
-    FilledTonalButton(onClick, Modifier.weight(1f).height(52.dp), enabled = enabled && probe?.running != true, shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 10.dp), colors = ButtonDefaults.filledTonalButtonColors(contentColor = color)) {
-        if (probe?.running == true) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(icon, null, Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, fontSize = 13.sp, maxLines = 2, lineHeight = 15.sp)
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        FilledTonalIconButton(onClick, Modifier.size(52.dp), enabled = enabled && probe?.running != true, shape = RoundedCornerShape(16.dp),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(contentColor = color)) {
+            if (probe?.running == true) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(icon, label, Modifier.size(24.dp))
+        }
     }
 }
 

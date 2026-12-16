@@ -15,6 +15,7 @@ import android.net.NetworkRequest
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import org.json.JSONObject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -67,6 +68,7 @@ class HostService : Service() {
     private lateinit var github: GitHubPublisher
     private lateinit var llm: LlamaManager
     private var llmJob: Job? = null
+    @Volatile private var llmReadyAt = 0L
     private var dlJob: Job? = null
     private var management: ManagementServer? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -89,6 +91,9 @@ class HostService : Service() {
         state.update { it.copy(repoSha = prefs.repoSha, repoDate = prefs.repoDate, serverStartedAt = System.currentTimeMillis()) }
         Watchdog.scheduleDailyUpdate(this)
         Telemetry.init(this); Telemetry.start(this, scope)
+        instance = this
+        llm.writeConf(prefs.llmKey, false)                         // so the gateway knows on-demand start is available even before the model ever ran
+        scope.launch { while (isActive) { delay(30_000); idleCheck() } }
         Telemetry.event("restart", "The VPS Host app started (after an app update, a crash or a phone restart).")
     }
 
@@ -141,7 +146,7 @@ class HostService : Service() {
                 llm.start(model, prefs.llmCtx, prefs.llmThreads, vision)
                 var ready = false
                 repeat(300) { if (!ready && llm.alive) { ready = llmHealthy(); if (!ready) delay(1000) } } // large models load slowly
-                if (ready) { llm.writeConf(prefs.llmKey, true); llmUpdate { it.copy(ready = true, busy = "") }; log("llm: ready on :${Config.LLM_PORT}"); Telemetry.event("llm", "The AI model (${prefs.llmModel}) is loaded and ready to answer.") }
+                if (ready) { llmReadyAt = System.currentTimeMillis(); llm.writeConf(prefs.llmKey, true); llmUpdate { it.copy(ready = true, busy = "") }; log("llm: ready on :${Config.LLM_PORT}"); Telemetry.event("llm", "The AI model (${prefs.llmModel}) is loaded and ready to answer.") }
                 while (isActive && llm.alive) delay(2000)
                 llm.writeConf(prefs.llmKey, false)
                 if (!isActive) break
@@ -150,6 +155,32 @@ class HostService : Service() {
                 delay(backoff)
                 backoff = if (System.currentTimeMillis() - t0 > 60_000) 3_000 else minOf(backoff * 2, 60_000)
             }
+        }
+    }
+
+    /** The Node gateway calls this (through the management API) when a question arrives while the model is off. */
+    fun wakeLlm(): JSONObject {
+        fun r(status: String, error: String = "") = JSONObject().put("status", status).put("error", error)
+        if (!prefs.llmAuto) return r("off", "The AI model is not running and on-demand start is turned off. Start it in the VPS Host app.")
+        if (state.value.llm.ready) return r("ready")
+        if (llmJob?.isActive == true) return r("starting")
+        if (prefs.llmModel.isEmpty() || !java.io.File(LlamaManager.modelsDir, prefs.llmModel).exists()) return r("nomodel", "No AI model is selected on the host phone.")
+        log("llm: a question arrived; starting the model on demand"); Telemetry.event("llm", "A question arrived, so the AI model was started on demand.")
+        startLlm()
+        return if (llmJob?.isActive == true) r("starting") else r("failed", state.value.llm.error.ifEmpty { "The AI model could not start." })
+    }
+
+    /** Stops the model after 10 minutes without questions (the gateway records each request in llm.use). */
+    private fun idleCheck() {
+        if (!prefs.llmAuto || llmJob?.isActive != true) return
+        val use = runCatching { JSONObject(java.io.File(filesDir, "llm.use").readText()) }.getOrNull()
+        val now = System.currentTimeMillis()
+        val last = maxOf(use?.optLong("t") ?: 0L, llmReadyAt)
+        val busy = (use?.optInt("inflight") ?: 0) > 0 && now - (use?.optLong("t") ?: 0L) < 15 * 60_000   // ignore a stale count left by a crash
+        if (!busy && last > 0 && now - last >= LLM_IDLE_MS) {
+            log("llm: no questions for 10 minutes; stopping the model to save battery and memory")
+            Telemetry.event("llm", "The AI model was stopped after 10 minutes without questions. It starts again by itself when someone asks.")
+            stopLlm()
         }
     }
 
@@ -302,6 +333,7 @@ class HostService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) { if (prefs.wantRunning || prefs.llmWant) Watchdog.schedule(this, 1000) }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         tunnel.stop(); llm.stop(); management?.stop()
         if (prefs.wantRunning || prefs.llmWant) Watchdog.schedule(this, 1000) // killed by the system: come back
         runCatching { wakeLock?.release() }
@@ -329,6 +361,9 @@ class HostService : Service() {
         @Volatile var nodeRestartRequested = false
         /** Set to drop the current tunnel and start a new one (new public URL, republished to GitHub). */
         @Volatile var tunnelRestartRequested = false
+        const val LLM_IDLE_MS = 10 * 60_000L
+        @Volatile private var instance: HostService? = null
+        fun llmWake(): JSONObject = instance?.wakeLlm() ?: JSONObject().put("status", "failed").put("error", "The host service is not running.")
         const val ACTION_STOP = "stop"
         const val ACTION_UPDATE = "update"
         const val ACTION_UPDATE_RESTART = "update_restart"

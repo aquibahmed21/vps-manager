@@ -44,7 +44,7 @@ class LlamaManager(private val ctx: Context, private val log: (String, Lvl) -> U
 
     /** Tells the Node gateway the key and whether the model is ready. */
     fun writeConf(key: String, ready: Boolean, requireKey: Boolean = Prefs(ctx).llmRequireKey) {
-        runCatching { File(ctx.filesDir, "llm.json").writeText(JSONObject().put("key", key).put("requireKey", requireKey).put("ctx", Prefs(ctx).llmCtx).put("port", Config.LLM_PORT).put("ready", ready).toString()) }
+        runCatching { File(ctx.filesDir, "llm.json").writeText(JSONObject().put("key", key).put("requireKey", requireKey).put("ctx", Prefs(ctx).llmCtx).put("port", Config.LLM_PORT).put("ready", ready).put("auto", Prefs(ctx).llmAuto).toString()) }
     }
 
     companion object {

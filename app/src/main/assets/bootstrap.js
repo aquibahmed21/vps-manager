@@ -22,7 +22,7 @@ function llmConfig() { try { return JSON.parse(fs.readFileSync(llmConf, 'utf8'))
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key', 'Access-Control-Max-Age': '86400' };
 function reply(res, code, msg, extra) {
-  if (res.headersSent) { res.end(); return; }
+  if (res.headersSent) { try { res.end(JSON.stringify({ error: { message: msg } })); } catch (e) {} return; } // after a keep-alive the body continues as JSON
   res.writeHead(code, Object.assign({ 'Content-Type': 'application/json' }, CORS, extra || {}));
   res.end(JSON.stringify({ error: { message: msg } }));
 }
@@ -50,6 +50,44 @@ function readBody(req, maxBytes) {
     req.on('error', reject);
   });
 }
+// ---- On-demand model: wake the llama-server when a question arrives, track activity so the app can stop it after 10 idle minutes. ----
+const useFile = path.join(path.dirname(llmConf), 'llm.use');
+let inflight = 0;
+function llmUse(delta) { inflight = Math.max(0, inflight + delta); try { fs.writeFileSync(useFile, JSON.stringify({ t: Date.now(), inflight })); } catch (e) {} }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function wake() {
+  return new Promise((resolve, reject) => {
+    const rq = http.request({ host: '127.0.0.1', port: Number(process.env.MANAGE_PORT) || 3001, path: '/manage/llm/wake', method: 'POST',
+      headers: { 'x-owner-key': process.env.OWNER_KEY || '', 'content-length': 0 } }, (r) => {
+      let s = ''; r.on('data', (c) => (s += c)); r.on('end', () => { try { resolve(JSON.parse(s)); } catch (e) { reject(new Error('bad reply from the app')); } });
+    });
+    rq.setTimeout(10000, () => rq.destroy(new Error('the app did not answer')));
+    rq.on('error', reject); rq.end();
+  });
+}
+function keepalive(res, stream) {
+  // Cloudflare drops a request that stays silent for ~100 s. Leading whitespace is valid JSON, and ":" lines are valid SSE comments.
+  if (!res.headersSent) res.writeHead(200, Object.assign({ 'Content-Type': stream ? 'text/event-stream' : 'application/json', 'Cache-Control': 'no-cache' }, CORS));
+  res.write(stream ? ': waking the model\n\n' : ' ');
+}
+// Resolves with a ready config, or null after replying with an error. The question waits (it is not dropped) while the model loads.
+async function ensureReady(res, cfg, stream) {
+  if (cfg.ready) return cfg;
+  if (!cfg.auto) { reply(res, 503, 'LLM is not running. Start it in the VPS Host app.', { 'Retry-After': '10' }); return null; }
+  let w;
+  try { w = await wake(); } catch (e) { reply(res, 503, 'Could not start the LLM: ' + e.message, { 'Retry-After': '15' }); return null; }
+  if (w && w.error) { reply(res, 503, w.error, { 'Retry-After': '30' }); return null; }
+  let gone = false; res.on('close', () => { gone = true; });
+  const t0 = Date.now(); let lastPing = 0;
+  while (Date.now() - t0 < 240000) {
+    if (gone) return null;
+    const c = llmConfig(); if (c && c.ready) return c;
+    if (Date.now() - t0 > 20000 && Date.now() - lastPing > 15000) { try { keepalive(res, stream); } catch (e) {} lastPing = Date.now(); }
+    await sleep(500);
+  }
+  reply(res, 503, 'The LLM took too long to start. Try again shortly.', { 'Retry-After': '15' });
+  return null;
+}
 function proxy(req, res, cfg, body, deadlineMs, done) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; clearTimeout(timer); done(); } };
@@ -58,7 +96,7 @@ function proxy(req, res, cfg, body, deadlineMs, done) {
   if (body) headers['content-length'] = Buffer.byteLength(body);
   const up = http.request({ host: '127.0.0.1', port: cfg.port, path: req.url, method: req.method, headers }, (r) => {
     const h = {}; for (const k of Object.keys(r.headers)) if (!k.toLowerCase().startsWith('access-control-')) h[k] = r.headers[k]; // one CORS policy, ours
-    res.writeHead(r.statusCode, Object.assign(h, CORS));
+    if (!res.headersSent) res.writeHead(r.statusCode, Object.assign(h, CORS));
     r.pipe(res);
     r.on('end', finish);
   });
@@ -111,16 +149,20 @@ http.Server.prototype.emit = function (ev, req, res) {
     return true;
   }
   if (ev !== 'request' || !req.url || !req.url.startsWith('/v1/')) return origEmit.apply(this, arguments);
-  const cfg = llmConfig();
+  let cfg = llmConfig();
   const auth = req.headers['authorization'] || '';
   const given = auth.startsWith('Bearer ') ? auth.slice(7) : req.headers['x-api-key'];
   if (!cfg) { reply(res, 503, 'LLM is not configured.'); return true; }
   // No login system yet: the key is only enforced when the app's "Require API key" switch is on.
   if (cfg.requireKey && (!cfg.key || given !== cfg.key)) { reply(res, 401, 'Invalid or missing API key'); return true; }
-  if (!cfg.ready) { reply(res, 503, 'LLM is not running. Start it in the VPS Host app.', { 'Retry-After': '10' }); return true; }
+  // Count this request as activity (keeps the model alive) from now until the response is over.
+  llmUse(+1); let ended = false; res.on('close', () => { if (!ended) { ended = true; llmUse(-1); } });
 
-  // Reads (GET /v1/models etc.) pass straight through. Every POST can make the model work, so it is gated.
-  if (req.method === 'GET' || req.method === 'HEAD') { proxy(req, res, cfg, null, 30000, () => {}); return true; }
+  // Reads (GET /v1/models etc.) pass straight through, after waking the model if needed.
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    ensureReady(res, cfg, false).then((c) => { if (c) proxy(req, res, c, null, 30000, () => {}); });
+    return true;
+  }
 
   // Generation request: cap size, clamp output, then wait for the single model slot.
   const textMax = Math.max(16384, (cfg.ctx || 4096) * 8); // ~2x what could ever fit, so honest prompts pass
@@ -129,6 +171,9 @@ http.Server.prototype.emit = function (ev, req, res) {
     if (raw.length > textMax && raw.indexOf('image_url') < 0) throw new Error('too_big');
     let json;
     try { json = JSON.parse(raw.toString('utf8')); } catch (e) { return reply(res, 400, 'Body must be valid JSON.'); }
+    const live = await ensureReady(res, cfg, !!json.stream); // the first question waits here while the model starts
+    if (!live) return;
+    cfg = live;
     const cap = Math.min(LIMITS.maxTokens, Math.floor((cfg.ctx || 4096) / 2));
     for (const k of ['max_tokens', 'max_completion_tokens', 'n_predict']) if (json[k] != null) json[k] = Math.min(Math.max(1, Number(json[k]) || cap), cap);
     if (json.max_tokens == null && json.max_completion_tokens == null && json.n_predict == null) json.max_tokens = cap;

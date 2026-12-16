@@ -23,6 +23,8 @@ class Prefs(context: Context) {
     var batteryAlarm: Boolean get() = p.getBoolean("batt_alarm", true); set(v) = p.edit().putBoolean("batt_alarm", v).apply()
     /** True while the user wants the LLM running (set by Start LLM, cleared by Stop LLM). */
     var llmWant: Boolean get() = p.getBoolean("llm_want", false); set(v) = p.edit().putBoolean("llm_want", v).apply()
+    /** Start the model when a question arrives and stop it after 10 idle minutes (default on). */
+    var llmAuto: Boolean get() = p.getBoolean("llm_auto", true); set(v) = p.edit().putBoolean("llm_auto", v).apply()
     var llmModel: String get() = p.getString("llm_model", "") ?: ""; set(v) = p.edit().putString("llm_model", v).apply()
     var llmCtx: Int get() = p.getInt("llm_ctx", 4096); set(v) = p.edit().putInt("llm_ctx", v).apply()
     var llmThreads: Int get() = p.getInt("llm_threads", 4); set(v) = p.edit().putInt("llm_threads", v).apply()

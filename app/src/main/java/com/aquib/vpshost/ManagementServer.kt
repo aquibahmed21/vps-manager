@@ -94,6 +94,9 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         val now = System.currentTimeMillis()
         if (now < lockedUntil) return false
         val given = r.headers["authorization"]?.removePrefix("Bearer ")?.trim().orEmpty()
+        // The Node gateway (same phone) may only ask for the model to be started; it proves itself with the owner key, not the admin token.
+        val wake = r.path.removePrefix("/manage") == "/llm/wake" && MessageDigest.isEqual(r.headers["x-owner-key"].orEmpty().toByteArray(), prefs.ownerKey.toByteArray())
+        if (wake) return true
         val ok = MessageDigest.isEqual(given.toByteArray(), prefs.adminToken.toByteArray())
         if (!ok) synchronized(failures) {
             failures.addLast(now); while (failures.isNotEmpty() && now - failures.first() > 60_000) failures.removeFirst()
@@ -135,6 +138,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
                 if (b.optString("model").isNotEmpty()) prefs.llmModel = b.getString("model")
                 HostService.llmStart(ctx); ok(out)
             }
+            r.method == "POST" && p == "/llm/wake" -> json(out, 200, HostService.llmWake())
             r.method == "POST" && p == "/llm/stop" -> { remote("stopped the AI model"); HostService.llmStop(ctx); ok(out) }
             r.method == "POST" && p == "/llm/download" -> { val u = r.json().optString("url"); if (!u.startsWith("http")) err(out, 400, "url required") else { HostService.download(ctx, u); ok(out) } }
             r.method == "GET" && p == "/fs/list" -> fsList(r, out)
