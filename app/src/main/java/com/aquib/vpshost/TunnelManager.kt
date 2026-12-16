@@ -16,7 +16,7 @@ class TunnelManager(private val ctx: Context, private val log: (String, Lvl) -> 
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libcloudflared.so")
         if (!bin.exists()) { log("cloudflared binary missing: ${bin.path}", Lvl.ERROR); return }
         val pb = ProcessBuilder(bin.path, "tunnel", "--no-autoupdate", "--protocol", "http2",
-            "--url", "http://127.0.0.1:${Config.SERVER_PORT}").redirectErrorStream(true)
+            "--metrics", "127.0.0.1:$METRICS_PORT", "--url", "http://127.0.0.1:${Config.SERVER_PORT}").redirectErrorStream(true)
         pb.environment()["HOME"] = ctx.filesDir.path
         pb.environment()["TMPDIR"] = ctx.cacheDir.path
         pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts" // Go has no CA store on Android
@@ -32,6 +32,22 @@ class TunnelManager(private val ctx: Context, private val log: (String, Lvl) -> 
             } catch (_: java.io.IOException) { }
         }, "cf-reader").start()
     }
+
+    /** True once cloudflared has a live connection to Cloudflare's edge. Asked locally, so it never touches DNS
+     *  (probing a brand-new hostname too early can get a "not found" answer cached by the phone or router). */
+    fun ready(): Boolean = runCatching {
+        val c = java.net.URL("http://127.0.0.1:$METRICS_PORT/ready").openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 2000; c.readTimeout = 2000; c.responseCode == 200
+    }.getOrDefault(false)
+
+    /** Does Cloudflare's public DNS know this tunnel name yet? Asked over HTTPS to 1.1.1.1 so the phone's own resolver
+     *  (and the router) never cache a "not found" for it. */
+    fun dnsLive(): Boolean = runCatching {
+        val host = url?.removePrefix("https://") ?: return false
+        val c = java.net.URL("https://1.1.1.1/dns-query?name=$host&type=A").openConnection() as java.net.HttpURLConnection
+        c.setRequestProperty("accept", "application/dns-json"); c.connectTimeout = 4000; c.readTimeout = 4000
+        org.json.JSONObject(c.inputStream.bufferedReader().readText()).optInt("Status", 3) == 0
+    }.getOrDefault(true) // if the DNS-over-HTTPS check itself can't run, don't block publishing
 
     /** Condense cloudflared's output: drop its ASCII tables, keep level, strip the timestamp. */
     private fun logLine(line: String) {
@@ -50,4 +66,6 @@ class TunnelManager(private val ctx: Context, private val log: (String, Lvl) -> 
     }
 
     fun stop() { proc?.destroyForcibly(); proc = null; url = null }
+
+    companion object { const val METRICS_PORT = 20241 }
 }

@@ -249,6 +249,10 @@ class HostService : Service() {
         if (url == null) { log("No tunnel URL after 90s; retrying"); tunnel.stop(); delay(5000); return }
         log("Tunnel URL: $url"); Telemetry.event("tunnel", "A new public address was created (${url.removePrefix("https://").substringBefore(".")}).")
         state.update { it.copy(tunnelUrl = url) }
+        // Publish only once cloudflared is connected to Cloudflare, so apps never get an address that isn't live yet.
+        var waited = 0
+        while (waited < 150 && tunnel.alive && !(tunnel.ready() && tunnel.dnsLive())) { delay(3000); waited += 3 }
+        if (!(tunnel.ready() && tunnel.dnsLive())) { log("Tunnel never became ready; retrying"); Telemetry.event("problem", "The new public address never went live (Cloudflare did not register it). Trying again."); tunnel.stop(); state.update { it.copy(tunnelUrl = null) }; delay(15_000); return }
         publishWithRetry(url)
         status("Running")
 
@@ -260,7 +264,7 @@ class HostService : Service() {
             if (tunnelRestartRequested) { tunnelRestartRequested = false; log("Restarting the tunnel for a new public URL"); Telemetry.event("tunnel", "The internet tunnel is being restarted to get a new public address."); break }
             if (!portOpen()) { log("Node down; restarting"); Telemetry.event("restart", "The website server stopped answering, so it was restarted automatically."); state.update { it.copy(nodeUp = false) }; ensureNode() }
             if (tick % 6 == 0 && state.value.online) { // every ~30s
-                if (tunnelReachable(url)) failures = 0 else if (++failures >= 3) { log("Tunnel unreachable 3x; restarting it"); Telemetry.event("problem", "The public address stopped answering. A new tunnel is being created."); break }
+                if (tunnel.ready()) failures = 0 else if (++failures >= 3) { log("Tunnel unreachable 3x; restarting it"); Telemetry.event("problem", "The public address stopped answering. A new tunnel is being created."); break }
             }
         }
         tunnel.stop()
@@ -303,10 +307,6 @@ class HostService : Service() {
 
     private fun portOpen() = runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", Config.SERVER_PORT), 500); true } }.getOrDefault(false)
 
-    private fun tunnelReachable(url: String) = runCatching {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 8000; c.responseCode in 200..499
-    }.getOrDefault(false)
 
     // ---- network ----
     @Volatile private var online = true
