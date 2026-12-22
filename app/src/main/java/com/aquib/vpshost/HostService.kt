@@ -250,8 +250,13 @@ class HostService : Service() {
         log("Tunnel URL: $url"); Telemetry.event("tunnel", "A new public address was created (${url.removePrefix("https://").substringBefore(".")}).")
         state.update { it.copy(tunnelUrl = url) }
         // Publish only once cloudflared is connected to Cloudflare, so apps never get an address that isn't live yet.
+        // Cloudflare can take several minutes to register a new name. While cloudflared is connected, keep waiting for it
+        // instead of throwing the tunnel away (a new one would only restart that same wait, forever).
         var waited = 0
-        while (waited < 150 && tunnel.alive && !(tunnel.ready() && tunnel.dnsLive())) { delay(3000); waited += 3 }
+        while (tunnel.alive && !(tunnel.ready() && tunnel.dnsLive())) {
+            if (waited >= (if (tunnel.ready()) DNS_WAIT_S else CONNECT_WAIT_S)) break
+            delay(3000); waited += 3
+        }
         if (!(tunnel.ready() && tunnel.dnsLive())) { log("Tunnel never became ready; retrying"); Telemetry.event("problem", "The new public address never went live (Cloudflare did not register it). Trying again."); tunnel.stop(); state.update { it.copy(tunnelUrl = null) }; delay(15_000); return }
         publishWithRetry(url)
         status("Running")
@@ -358,6 +363,8 @@ class HostService : Service() {
     }
 
     companion object {
+        private const val CONNECT_WAIT_S = 150   // cloudflared must connect within this
+        private const val DNS_WAIT_S = 900       // then Cloudflare may take this long to register the name
         @Volatile var nodeRestartRequested = false
         /** Set to drop the current tunnel and start a new one (new public URL, republished to GitHub). */
         @Volatile var tunnelRestartRequested = false
