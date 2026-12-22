@@ -225,6 +225,7 @@ private fun ColumnScope.FamilyAccess(call: UsersCall) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Pin, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                         Text(p.optString("label"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (p.optBoolean("disabled")) Pill("Off", Bad)
                         Pill(p.optString("role").replaceFirstChar { it.uppercase() }, if (p.optString("role") == "admin") Warn else if (p.optString("role") == "writer") Good else MaterialTheme.colorScheme.outline)
                     }
                 }
@@ -278,18 +279,19 @@ private fun ColumnScope.FamilyAccess(call: UsersCall) {
             dismissButton = { TextButton({ addPin = false }) { Text("Cancel") } })
     }
     editPin?.let { p ->
-        var label by remember(p) { mutableStateOf(p.optString("label")) }; var role by remember(p) { mutableStateOf(p.optString("role")) }; var pin by remember(p) { mutableStateOf("") }
+        var label by remember(p) { mutableStateOf(p.optString("label")) }; var role by remember(p) { mutableStateOf(p.optString("role")) }; var pin by remember(p) { mutableStateOf("") }; var off by remember(p) { mutableStateOf(p.optBoolean("disabled")) }
         val path = "families/$openId/users/${p.optString("id")}"
         AlertDialog(onDismissRequest = { editPin = null }, title = { Text("Change access") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Label") })
                 RolePicker(role) { role = it }
                 SecretField(pin, { pin = it.filter(Char::isDigit) }, "New PIN (leave empty to keep)", numeric = true)
+                Row(verticalAlignment = Alignment.CenterVertically) { Text("Disabled", Modifier.weight(1f)); Switch(off, { off = it }) }
                 Text("Changing the role or PIN logs that person out.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton({ removePin = p; editPin = null }) { Icon(Icons.Filled.Delete, null, Modifier.size(18.dp), tint = Bad); Spacer(Modifier.width(8.dp)); Text("Remove this PIN", color = Bad) }
             } },
             confirmButton = { TextButton({
-                val b = JSONObject(); if (label != p.optString("label")) b.put("label", label); if (role != p.optString("role")) b.put("role", role); if (pin.isNotEmpty()) b.put("pin", pin)
+                val b = JSONObject(); if (label != p.optString("label")) b.put("label", label); if (role != p.optString("role")) b.put("role", role); if (pin.isNotEmpty()) b.put("pin", pin); if (off != p.optBoolean("disabled")) b.put("disabled", off)
                 editPin = null; if (b.length() > 0) act("Saved", "PATCH", path, b)
             }, enabled = pin.isEmpty() || pinOk(pin)) { Text("Save") } },
             dismissButton = { TextButton({ editPin = null }) { Text("Cancel") } })
