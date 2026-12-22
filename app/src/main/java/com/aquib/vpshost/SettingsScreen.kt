@@ -585,6 +585,30 @@ private fun FamilySettings(prefs: Prefs) {
 private fun ServerSettings(prefs: Prefs, tokenProbe: Probe) {
     val scope = rememberCoroutineScope()
 
+    Panel("Fixed address (Cloudflare named tunnel)") {
+        Text(
+            "Optional. Without this, the public address changes every time the tunnel restarts. Create a named tunnel in Cloudflare Zero Trust, route a hostname of your domain to http://localhost:${Config.SERVER_PORT}, then paste its token and the hostname here. Takes effect when the tunnel restarts. Leave both empty to keep using a quick tunnel.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        var tToken by remember { mutableStateOf(prefs.tunnelToken) }
+        var tHost by remember { mutableStateOf(prefs.tunnelHost) }
+        var tShow by remember { mutableStateOf(false) }
+        var tSaved by remember { mutableStateOf(false) }
+        LaunchedEffect(tSaved) { if (tSaved) { delay(2000); tSaved = false } }
+        OutlinedTextField(
+            tHost, { tHost = it; tSaved = false }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Hostname", fontSize = 12.sp) }, placeholder = { Text("meshcall.example.com", fontSize = 13.sp) },
+            textStyle = TextStyle(fontSize = 13.sp),
+        )
+        OutlinedTextField(
+            tToken, { tToken = it; tSaved = false }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Tunnel token", fontSize = 12.sp) }, textStyle = TextStyle(fontSize = 13.sp),
+            visualTransformation = if (tShow) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { TextButton({ tShow = !tShow }) { Text(if (tShow) "Hide" else "Show", fontSize = 12.sp) } },
+        )
+        SmallButton(if (tSaved) "Saved" else "Save", { prefs.tunnelToken = tToken; prefs.tunnelHost = tHost; tSaved = true }, filled = true)
+    }
+
     Panel("GitHub access") {
         Text(
             "A fine-grained token lets the app save each new tunnel URL to ${Config.POINTER_OWNER}/${Config.POINTER_REPO}.",

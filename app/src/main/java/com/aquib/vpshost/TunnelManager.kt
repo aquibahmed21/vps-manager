@@ -15,12 +15,17 @@ class TunnelManager(private val ctx: Context, private val log: (String, Lvl) -> 
         stop()
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libcloudflared.so")
         if (!bin.exists()) { log("cloudflared binary missing: ${bin.path}", Lvl.ERROR); return }
-        val pb = ProcessBuilder(bin.path, "tunnel", "--no-autoupdate", "--protocol", "http2",
-            "--metrics", "127.0.0.1:$METRICS_PORT", "--url", "http://127.0.0.1:${Config.SERVER_PORT}").redirectErrorStream(true)
+        // A named tunnel (token + hostname set in Settings) keeps the same public address across restarts.
+        val prefs = Prefs(ctx)
+        val named = prefs.tunnelToken.isNotBlank() && prefs.tunnelHost.isNotBlank()
+        val args = if (named) listOf(bin.path, "tunnel", "--no-autoupdate", "--protocol", "http2", "--metrics", "127.0.0.1:$METRICS_PORT", "run", "--token", prefs.tunnelToken)
+        else listOf(bin.path, "tunnel", "--no-autoupdate", "--protocol", "http2", "--metrics", "127.0.0.1:$METRICS_PORT", "--url", "http://127.0.0.1:${Config.SERVER_PORT}")
+        val pb = ProcessBuilder(args).redirectErrorStream(true)
         pb.environment()["HOME"] = ctx.filesDir.path
         pb.environment()["TMPDIR"] = ctx.cacheDir.path
         pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts" // Go has no CA store on Android
         val p = pb.start(); proc = p; url = null
+        if (named) { val fixed = "https://${prefs.tunnelHost}"; url = fixed; log("Using the fixed address $fixed", Lvl.INFO); onUrl(fixed) }
         Thread({
             // Stopping destroys the process, which makes this read throw; that is expected, not a crash.
             try {

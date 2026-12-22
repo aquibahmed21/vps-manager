@@ -70,6 +70,12 @@ class Prefs(context: Context) {
     /** JSON array of {urls,username,credential} objects, in priority order. */
     var turnServersJson: String get() = p.getString("turn_servers_json", "") ?: ""; set(v) = p.edit().putString("turn_servers_json", v).apply()
 
+    // ── Fixed address (Cloudflare named tunnel) ───────────────────────────────
+    /** Token of a Cloudflare named tunnel. Blank = use a quick tunnel with a new address each start. */
+    var tunnelToken: String get() = p.getString("tunnel_token", "") ?: ""; set(v) = p.edit().putString("tunnel_token", v.trim()).apply()
+    /** The public hostname routed to that tunnel, e.g. meshcall.example.com. */
+    var tunnelHost: String get() = p.getString("tunnel_host", "") ?: ""; set(v) = p.edit().putString("tunnel_host", v.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')).apply()
+
     // ── Family module ─────────────────────────────────────────────────────────
     /** Master PIN that unlocks the family database. */
     var rootPin: String get() = p.getString("root_pin", "") ?: ""; set(v) = p.edit().putString("root_pin", v.trim()).apply()
