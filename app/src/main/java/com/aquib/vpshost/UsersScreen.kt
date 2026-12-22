@@ -169,6 +169,7 @@ private fun ColumnScope.FamilyAccess(call: UsersCall) {
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
     var newFamily by remember { mutableStateOf(false) }
+    var renameFamily by remember { mutableStateOf(false) }
     var deleteFamily by remember { mutableStateOf<JSONObject?>(null) }
     var addPin by remember { mutableStateOf(false) }
     var editPin by remember { mutableStateOf<JSONObject?>(null) }
@@ -195,6 +196,7 @@ private fun ColumnScope.FamilyAccess(call: UsersCall) {
                 Text(fam.optString("name"), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(fam.optString("id"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            IconButton({ renameFamily = true }) { Icon(Icons.Filled.Edit, "Rename") }
             IconButton({ addPin = true }) { Icon(Icons.Filled.PersonAdd, "Add a PIN") }
             IconButton({ deleteFamily = fam }) { Icon(Icons.Filled.DeleteForever, "Delete family", tint = Bad) }
         } else {
@@ -241,18 +243,18 @@ private fun ColumnScope.FamilyAccess(call: UsersCall) {
             dismissButton = { TextButton({ rootPin = false }) { Text("Cancel") } })
     }
     if (newFamily) {
-        var id by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }; var label by remember { mutableStateOf("Admin") }; var pin by remember { mutableStateOf("") }
-        val idOk = Regex("^[a-z0-9][a-z0-9_-]{0,63}$").matches(id)
+        var name by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { newFamily = false }, title = { Text("New family") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(id, { id = it.lowercase().trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Short id (a-z, 0-9, - _)") }, isError = id.isNotEmpty() && !idOk)
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Family name") })
-                OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("First admin's label") })
-                SecretField(pin, { pin = it.filter(Char::isDigit) }, "Admin PIN (4–12 digits)", numeric = true)
-            } },
-            confirmButton = { TextButton({ newFamily = false
-                act("Family created", "POST", "families", JSONObject().put("id", id).put("name", name.ifBlank { id }).put("adminPin", pin).put("adminLabel", label)) }, enabled = idOk && pinOk(pin)) { Text("Create") } },
+            text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Family name") }) },
+            confirmButton = { TextButton({ newFamily = false; act("Created", "POST", "families", JSONObject().put("name", name.trim())) }, enabled = name.isNotBlank()) { Text("Create") } },
             dismissButton = { TextButton({ newFamily = false }) { Text("Cancel") } })
+    }
+    if (renameFamily) {
+        var name by remember { mutableStateOf(fam?.optString("name") ?: "") }
+        AlertDialog(onDismissRequest = { renameFamily = false }, title = { Text("Rename") },
+            text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Family name") }) },
+            confirmButton = { TextButton({ renameFamily = false; act("Renamed", "PATCH", "families/$openId", JSONObject().put("name", name.trim())) }, enabled = name.isNotBlank()) { Text("Save") } },
+            dismissButton = { TextButton({ renameFamily = false }) { Text("Cancel") } })
     }
     deleteFamily?.let { f ->
         var typed by remember(f) { mutableStateOf("") }
