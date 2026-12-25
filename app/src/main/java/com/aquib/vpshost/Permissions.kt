@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import android.Manifest
 import android.app.Activity
 import android.app.admin.DevicePolicyManager
@@ -16,11 +18,11 @@ import androidx.core.content.ContextCompat
 
 /** Every item here must be granted before the app lets the user in. */
 enum class Perm(val title: String, val why: String) {
-    NOTIFICATIONS("Notifications", "Shows the always-on status notification that keeps the server alive."),
-    ALL_FILES("All files access", "Stores and reads the Express server files on the device storage."),
-    BATTERY("Unrestricted battery", "Stops Android from stopping the server in the background."),
-    DEVICE_ADMIN("Device administrator", "Makes the app harder to kill or remove by accident."),
-    DND_ACCESS("Do Not Disturb access", "Lets the low-battery alarm sound even when the phone is silent or in Do Not Disturb.");
+    NOTIFICATIONS("Notifications", "Status notification"),
+    ALL_FILES("All files", "Server file storage"),
+    BATTERY("Unrestricted battery", "Stay running"),
+    DEVICE_ADMIN("Device admin", "Prevent accidental removal"),
+    DND_ACCESS("Do Not Disturb", "Alarm when silent");
 }
 
 object Permissions {
@@ -49,7 +51,7 @@ object Permissions {
             Perm.BATTERY -> a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
             Perm.DEVICE_ADMIN -> a.startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                 .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent(a))
-                .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Keeps the server app running and protected from accidental removal."))
+                .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Prevents accidental removal"))
             Perm.DND_ACCESS -> a.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
         }
     }

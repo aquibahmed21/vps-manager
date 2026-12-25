@@ -1,10 +1,6 @@
 package com.aquib.vpshost
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -12,11 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.vector.ImageVector
+import com.aquib.vpsui.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Unit) {
@@ -26,127 +22,86 @@ fun DashboardScreen(testProbe: Probe, verifyProbe: Probe, openSettings: () -> Un
     val scope = rememberCoroutineScope()
     val tokenSet = prefs.githubToken.isNotEmpty()
     val url = st.tunnelUrl
+    var confirmFresh by remember { mutableStateOf(false) }
 
     val online = st.running && url != null && st.nodeUp
-    val (title, subtitle, accent) = when {
-        !st.running -> Triple("Stopped", "Start the server to go online.", Bad)
-        online -> Triple("Online", "Reachable from anywhere through Cloudflare.", Good)
-        else -> Triple(st.busy.ifEmpty { "Starting" }, "This can take up to a minute.", Warn)
+    val hero = when {
+        !st.running -> Triple(Icons.Filled.PowerSettingsNew, "Stopped", Bad)
+        online -> Triple(Icons.Filled.CloudDone, "Online", Good)
+        else -> Triple(Icons.Filled.Sync, st.busy.ifEmpty { "Starting" }, Warn)
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Page {
+        Hero(hero.first, hero.second, url?.removePrefix("https://")?.substringBefore(".trycloudflare.com") ?: if (st.running) "Please wait" else "Tap start", hero.third) { if (url != null) CopyIcon(url, "Copy URL") }
 
-        // hero
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.12f))) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = accent, modifier = Modifier.size(40.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(if (online) Icons.Filled.Check else if (st.running) Icons.Filled.Refresh else Icons.Filled.PlayArrow, null, tint = androidx.compose.ui.graphics.Color.White)
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(title, style = MaterialTheme.typography.titleLarge)
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+        if (!tokenSet) ItemCard(openSettings) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                IconTile(Icons.Filled.Warning, Warn, 36.dp)
+                Text("GitHub token missing", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        if (!tokenSet) Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Warn.copy(alpha = 0.14f))) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Warning, null, tint = Warn, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("GitHub token missing. The tunnel URL can't be published.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(openSettings) { Text("Add token", fontSize = 12.sp) }
-            }
-        }
-
-        Panel(null) {
-            var confirmFresh by remember { mutableStateOf(false) }
+        Panel {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                ControlIcon(Icons.Filled.SystemUpdate, "Update server code & restart", enabled = st.running) { HostService.updateAndRestart(ctx) }
-                if (st.running) ControlIcon(Icons.Filled.Stop, "Stop server", tint = Bad) { HostService.stop(ctx) }
-                else ControlIcon(Icons.Filled.PlayArrow, "Start server", tint = Good) { HostService.start(ctx) }
-                ControlIcon(Icons.Filled.NetworkCheck, "Verify tunnel", enabled = url != null, probe = testProbe) { scope.launch { testProbe.run { TunnelTester.run(url!!) } } }
-                ControlIcon(Icons.Filled.CloudDone, "Verify repository", enabled = url != null, probe = verifyProbe) { scope.launch { verifyProbe.run { verifyRepo(ctx, prefs, url!!) } } }
-                ControlIcon(Icons.Filled.RestartAlt, "Stop all & start fresh", tint = Bad) { confirmFresh = true }
+                IconAction(Icons.Filled.SystemUpdate, "Update & restart", { HostService.updateAndRestart(ctx) }, enabled = st.running)
+                if (st.running) IconAction(Icons.Filled.Stop, "Stop server", { HostService.stop(ctx) }, tint = Bad)
+                else IconAction(Icons.Filled.PlayArrow, "Start server", { HostService.start(ctx) }, tint = Good)
+                IconAction(Icons.Filled.NetworkCheck, "Verify tunnel", { scope.launch { testProbe.run { TunnelTester.run(url!!) } } }, enabled = url != null, probe = testProbe)
+                IconAction(Icons.Filled.CloudDone, "Verify repo", { scope.launch { verifyProbe.run { verifyRepo(ctx, prefs, url!!) } } }, enabled = url != null, probe = verifyProbe)
+                IconAction(Icons.Filled.RestartAlt, "Start fresh", { confirmFresh = true }, tint = Bad)
             }
-            ResultBanner("Tunnel test", testProbe)
-            ResultBanner("Repository check", verifyProbe)
-            if (confirmFresh) AlertDialog(onDismissRequest = { confirmFresh = false }, icon = { Icon(Icons.Filled.RestartAlt, null, tint = Bad) },
-                title = { Text("Stop all and start fresh?") },
-                text = { Text("This stops the website server, the tunnel and the LLM, then starts everything again with a new public address. Your apps are offline for about a minute.") },
-                confirmButton = { TextButton({ confirmFresh = false; HostService.freshStart(ctx) }) { Text("Start fresh", color = Bad) } },
-                dismissButton = { TextButton({ confirmFresh = false }) { Text("Cancel") } })
+            ResultBanner("Tunnel", testProbe)
+            ResultBanner("Repo", verifyProbe)
         }
 
-        Panel("Status") {
-            Text("Public URL", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SelectionContainer { Text(url ?: "Not available yet", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace) }
-            StatusRow("Node server", if (st.nodeUp) "Running on port ${Config.SERVER_PORT}" else "Not running", if (st.nodeUp) Good else Bad)
-            StatusRow("LLM", when { st.llm.ready -> "Ready: ${st.llm.model}"; st.llm.running -> "Loading..."; else -> "Stopped" },
-                when { st.llm.ready -> Good; st.llm.running -> Warn; else -> MaterialTheme.colorScheme.outline })
-            StatusRow("Internet", if (st.online) "Connected" else "Offline", if (st.online) Good else Bad)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTile(Icons.Filled.Dns, "Server", if (st.nodeUp) "Running" else "Stopped", if (st.nodeUp) Good else Bad, Modifier.weight(1f))
+            StatTile(Icons.Filled.AutoAwesome, "Model", when { st.llm.ready -> "Ready"; st.llm.running -> "Loading"; else -> "Idle" },
+                when { st.llm.ready -> Good; st.llm.running -> Warn; else -> MaterialTheme.colorScheme.outline }, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTile(Icons.Filled.Wifi, "Internet", if (st.online) "Online" else "Offline", if (st.online) Good else Bad, Modifier.weight(1f))
             val pub = when {
-                url != null && st.publishedUrl == url -> "Up to date on GitHub" to Good
-                !tokenSet -> "Not published (no token)" to Warn
-                url != null -> "Publishing..." to Warn
-                else -> "Waiting for tunnel" to Warn
+                url != null && st.publishedUrl == url -> "Synced" to Good
+                !tokenSet -> "No token" to Warn
+                else -> "Pending" to Warn
             }
-            StatusRow("GitHub", pub.first, pub.second)
+            StatTile(Icons.Filled.Cloud, "GitHub", pub.first, pub.second, Modifier.weight(1f))
         }
 
-        Panel("Server code") {
-            StatusRow("Repository", "${Config.EXPRESS_OWNER}/${Config.EXPRESS_REPO}")
-            StatusRow("Version", st.repoSha.take(7).ifEmpty { "Not downloaded" }, mono = true)
-            StatusRow("Version date", niceDate(st.repoDate))
-            StatusRow("Auto-check", "Every day at 2:00 am")
+        Panel("Server code", Icons.Filled.Code) {
+            StatusRow("Repo", "${Config.EXPRESS_OWNER}/${Config.EXPRESS_REPO}")
+            StatusRow("Version", st.repoSha.take(7).ifEmpty { "None" }, mono = true)
+            StatusRow("Updated", niceDate(st.repoDate))
+            StatusRow("Auto-check", "Daily 2 am")
         }
     }
+
+    if (confirmFresh) Confirm("Start fresh?", "Restart", { confirmFresh = false; HostService.freshStart(ctx) }, { confirmFresh = false },
+        text = "Stops all, new address.", danger = true, icon = Icons.Filled.RestartAlt)
 }
 
+/** Does the pointer repo, the live site and the phone's server code agree with this tunnel and GitHub? */
 private suspend fun verifyRepo(ctx: android.content.Context, prefs: Prefs, current: String): Outcome {
     val gh = GitHubPublisher { prefs.githubToken }
-    val repoUrl = runCatching { gh.remoteUrl() }.getOrNull()
-        ?: return Outcome(Kind.FAIL, "Can't read repo", "Check the GitHub token in Settings and the internet connection.")
+    val repoUrl = runCatching { gh.remoteUrl() }.getOrNull() ?: return Outcome(Kind.FAIL, "Can't read", "Check token")
     val pages = gh.pagesUrl()
     val pointer = when {
-        repoUrl == current && pages == current -> Outcome(Kind.OK, "Matches", "Pointer repository and live site both point to this tunnel.")
-        repoUrl == current -> Outcome(Kind.WARN, "Pending", "Pointer repository is correct. The live site still serves ${pages ?: "an older URL"} and should update within a few minutes.")
-        else -> Outcome(Kind.FAIL, "Mismatch", "Pointer repository has:\n$repoUrl\nTunnel is:\n$current")
+        repoUrl == current && pages == current -> Outcome(Kind.OK, "Matches")
+        repoUrl == current -> Outcome(Kind.WARN, "Site lagging", "Site: ${pages ?: "older"}")
+        else -> Outcome(Kind.FAIL, "Mismatch", "Repo: $repoUrl\nTunnel: $current")
     }
-    // Also compare the server code on the phone with the newest commit on GitHub.
-    val remote = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RepoManager(ctx).remoteVersion() }
+    val remote = withContext(Dispatchers.IO) { RepoManager(ctx).remoteVersion() }
     val mine = prefs.repoSha
-    val code = when {
-        remote == null -> "Server code: couldn't reach GitHub to compare."
-        mine.isEmpty() -> "Server code: not downloaded yet."
-        remote.sha == mine -> "Server code: up to date (${mine.take(7)})."
-        else -> "Server code is behind: phone ${mine.take(7)}, GitHub ${remote.sha.take(7)}. Press Update & restart."
-    }
     val behind = remote != null && mine.isNotEmpty() && remote.sha != mine
-    val kind = if (pointer.kind == Kind.FAIL) Kind.FAIL else if (pointer.kind == Kind.WARN || behind) Kind.WARN else Kind.OK
-    return Outcome(kind, if (kind == Kind.OK) "All good" else if (behind && pointer.kind == Kind.OK) "Code behind" else pointer.title, pointer.detail + "\n" + code)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ControlIcon(icon: ImageVector, label: String, enabled: Boolean = true, tint: androidx.compose.ui.graphics.Color? = null, probe: Probe? = null, onClick: () -> Unit) {
-    val outcomeTint = probe?.outcome?.kind?.let { when (it) { Kind.OK -> Good; Kind.WARN -> Warn; Kind.FAIL -> Bad } }
-    val color = tint ?: outcomeTint ?: MaterialTheme.colorScheme.primary
-    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
-        FilledTonalIconButton(onClick, Modifier.size(52.dp), enabled = enabled && probe?.running != true, shape = RoundedCornerShape(16.dp),
-            colors = IconButtonDefaults.filledTonalIconButtonColors(contentColor = color)) {
-            if (probe?.running == true) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(icon, label, Modifier.size(24.dp))
-        }
+    val code = when {
+        remote == null -> "Code: unchecked"
+        mine.isEmpty() -> "Code: none"
+        behind -> "Code: ${mine.take(7)} → ${remote.sha.take(7)}"
+        else -> "Code: ${mine.take(7)} current"
     }
+    val kind = if (pointer.kind == Kind.FAIL) Kind.FAIL else if (pointer.kind == Kind.WARN || behind) Kind.WARN else Kind.OK
+    val title = if (kind == Kind.OK) "All good" else if (behind && pointer.kind == Kind.OK) "Code behind" else pointer.title
+    return Outcome(kind, title, (pointer.detail + "\n" + code).trim())
 }
-
-/** "2026-11-22T19:00:00Z" -> "22 Nov 2026, 19:00" in local time. */
-fun niceDate(iso: String): String = runCatching {
-    val d = java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault())
-    d.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", java.util.Locale.getDefault()))
-}.getOrDefault(if (iso.isEmpty()) "Unknown" else iso)

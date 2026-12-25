@@ -35,3 +35,7 @@ Every call needs `Authorization: Bearer <admin token>` (Settings > Remote access
 - Cloudflare TURN was removed in v0.6.0. Relay servers are the STUN and TURN entries you add yourself.
 
 Version history: 0.6.0 added the connectivity test and removed Cloudflare TURN; icon-first actions on the dashboard use a long-press label.
+
+## Shared UI
+
+UI comes from the sibling repo `aquibahmed21/vps-shared-ui`. Clone it next to this folder as `08-shared-ui` (settings.gradle.kts expects `../08-shared-ui`).

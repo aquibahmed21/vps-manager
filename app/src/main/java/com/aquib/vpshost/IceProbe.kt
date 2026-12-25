@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -54,7 +56,7 @@ object IceProbe {
 
     private fun checkStun(url: String): IceCheck {
         val label = "STUN  $url"
-        val ep = endpoint(url, "stun") ?: return IceCheck(label, Kind.FAIL, "Not a valid stun: URL")
+        val ep = endpoint(url, "stun") ?: return IceCheck(label, Kind.FAIL, "Invalid URL")
         if (ep.scheme == "stuns") return tcpOnly(label, ep, "TLS not verified")
         return try {
             DatagramSocket().use { sock ->
@@ -62,9 +64,9 @@ object IceProbe {
                 val txid = txid()
                 val r = exchange(sock, addr, message(BINDING, txid, emptyList()), txid)
                     ?: return IceCheck(label, Kind.FAIL, noReply())
-                if (r.type != BINDING_OK) return IceCheck(label, Kind.FAIL, "Unexpected reply type 0x${r.type.toString(16)}")
+                if (r.type != BINDING_OK) return IceCheck(label, Kind.FAIL, "Bad reply")
                 val mapped = attr(r, ATTR_XOR_MAPPED)?.let { xorAddress(it, txid) } ?: "(not reported)"
-                IceCheck(label, Kind.OK, "Reachable. Your public address as seen by this server: $mapped")
+                IceCheck(label, Kind.OK, "OK · $mapped")
             }
         } catch (e: Exception) {
             IceCheck(label, Kind.FAIL, describe(e))
@@ -73,7 +75,7 @@ object IceProbe {
 
     private fun checkTurn(url: String, user: String, cred: String): IceCheck {
         val label = "TURN  $url"
-        val ep = endpoint(url, "turn") ?: return IceCheck(label, Kind.FAIL, "Not a valid turn: URL")
+        val ep = endpoint(url, "turn") ?: return IceCheck(label, Kind.FAIL, "Invalid URL")
         if (ep.scheme == "turns" || ep.transport != "udp") return tcpOnly(label, ep, "TURN credentials not tested over TCP/TLS")
         return try {
             DatagramSocket().use { sock ->
@@ -83,15 +85,15 @@ object IceProbe {
                 val t1 = txid()
                 val r1 = exchange(sock, addr, message(ALLOCATE, t1, listOf(ATTR_REQ_TRANSPORT to REQ_TRANSPORT_UDP)), t1)
                     ?: return IceCheck(label, Kind.FAIL, noReply())
-                if (r1.type == ALLOCATE_OK) return IceCheck(label, Kind.WARN, "Answered without authentication (server accepts anonymous allocations)")
+                if (r1.type == ALLOCATE_OK) return IceCheck(label, Kind.WARN, "Open relay")
                 val realm = attr(r1, ATTR_REALM)?.decodeToString()
                 val nonce = attr(r1, ATTR_NONCE)?.decodeToString()
                 val code = errorCode(r1)
                 if (code != 401 || realm == null || nonce == null) {
-                    return IceCheck(label, Kind.FAIL, "Replied with error ${code ?: "?"} ${reason(r1)}".trim())
+                    return IceCheck(label, Kind.FAIL, "Error ${code ?: "?"}")
                 }
                 if (user.isBlank() || cred.isBlank()) {
-                    return IceCheck(label, Kind.WARN, "Reachable (auth challenge, realm $realm). Add a username and credential to test an allocation.")
+                    return IceCheck(label, Kind.WARN, "Needs credentials")
                 }
 
                 // 2) Authenticated Allocate with long-term credentials (key = MD5(user:realm:pass)).
@@ -104,10 +106,10 @@ object IceProbe {
                     ATTR_NONCE to nonce.toByteArray(),
                 )
                 val r2 = exchange(sock, addr, message(ALLOCATE, t2, authAttrs, key), t2)
-                    ?: return IceCheck(label, Kind.FAIL, "Challenge answered, but no reply to the authenticated Allocate")
+                    ?: return IceCheck(label, Kind.FAIL, "No allocate reply")
                 if (r2.type != ALLOCATE_OK) {
                     val c2 = errorCode(r2)
-                    return IceCheck(label, Kind.FAIL, "Allocation rejected: error ${c2 ?: "?"} ${reason(r2)}".trim())
+                    return IceCheck(label, Kind.FAIL, "Rejected ${c2 ?: "?"}")
                 }
                 val relay = attr(r2, ATTR_XOR_RELAYED)?.let { xorAddress(it, t2) } ?: "(not reported)"
 
@@ -115,7 +117,7 @@ object IceProbe {
                 val t3 = txid()
                 exchange(sock, addr, message(REFRESH, t3, authAttrs + (ATTR_LIFETIME to ByteArray(4)), key), t3)
 
-                IceCheck(label, Kind.OK, "Allocation OK. Relay address: $relay")
+                IceCheck(label, Kind.OK, "OK · $relay")
             }
         } catch (e: Exception) {
             IceCheck(label, Kind.FAIL, describe(e))
@@ -126,10 +128,10 @@ object IceProbe {
     private fun tcpOnly(label: String, ep: Endpoint, note: String): IceCheck = try {
         Socket().use { s ->
             s.connect(InetSocketAddress(ep.host, ep.port), TIMEOUT_MS.toInt())
-            IceCheck(label, Kind.WARN, "TCP port open. $note")
+            IceCheck(label, Kind.WARN, "Port open")
         }
     } catch (e: Exception) {
-        IceCheck(label, Kind.FAIL, "TCP connect failed: ${describe(e)}")
+        IceCheck(label, Kind.FAIL, "Unreachable")
     }
 
     // ── STUN/TURN wire format (RFC 5389 / 5766) ────────────────────────────────
@@ -242,7 +244,7 @@ object IceProbe {
         return Endpoint(scheme, host, port, transport)
     }
 
-    private fun noReply() = "No reply within 4 s (UDP blocked, wrong port, or server down)"
+    private fun noReply() = "No reply"
 
-    private fun describe(e: Exception): String = "${e.javaClass.simpleName}: ${e.message ?: "no detail"}"
+    private fun describe(e: Exception): String = e.javaClass.simpleName
 }

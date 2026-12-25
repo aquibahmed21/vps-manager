@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 object Config {
     const val EXPRESS_OWNER = "aquibahmed21"
     const val EXPRESS_REPO = "express"

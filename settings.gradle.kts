@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "VpsHost"
 include(":app")
+include(":shared-ui"); project(":shared-ui").projectDir = file("../08-shared-ui")

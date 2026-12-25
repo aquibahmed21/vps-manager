@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,15 +59,15 @@ class GitHubPublisher(private val token: () -> String) {
 
     /** Settings > "Check token": can this token write to the pointer repo? */
     suspend fun checkAccess(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        if (token().isEmpty()) return@withContext false to "No token entered."
+        if (token().isEmpty()) return@withContext false to "No token"
         val (c, t) = call("GET", api)
         when {
-            c == 401 -> false to "GitHub rejected the token (invalid or expired)."
-            c == 404 -> false to "Token cannot see ${Config.POINTER_OWNER}/${Config.POINTER_REPO}. Select that repository when creating it."
-            c != 200 -> false to "GitHub returned HTTP $c."
+            c == 401 -> false to "Token rejected"
+            c == 404 -> false to "Repo not visible"
+            c != 200 -> false to "HTTP $c"
             JSONObject(t).optJSONObject("permissions")?.optBoolean("push") == true ->
-                true to "Token can write to ${Config.POINTER_OWNER}/${Config.POINTER_REPO}."
-            else -> false to "Token can read the repository but not write. Grant Contents: read and write."
+                true to "Write access"
+            else -> false to "Read only"
         }
     }
 }

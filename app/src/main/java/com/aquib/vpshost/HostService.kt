@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -94,7 +96,7 @@ class HostService : Service() {
         instance = this
         llm.writeConf(prefs.llmKey, false)                         // so the gateway knows on-demand start is available even before the model ever ran
         scope.launch { while (isActive) { delay(30_000); idleCheck() } }
-        Telemetry.event("restart", "The VPS Host app started (after an app update, a crash or a phone restart).")
+        Telemetry.event("restart", "Host app started")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -146,12 +148,12 @@ class HostService : Service() {
                 llm.start(model, prefs.llmCtx, prefs.llmThreads, vision)
                 var ready = false
                 repeat(300) { if (!ready && llm.alive) { ready = llmHealthy(); if (!ready) delay(1000) } } // large models load slowly
-                if (ready) { llmReadyAt = System.currentTimeMillis(); llm.writeConf(prefs.llmKey, true); llmUpdate { it.copy(ready = true, busy = "") }; log("llm: ready on :${Config.LLM_PORT}"); Telemetry.event("llm", "The AI model (${prefs.llmModel}) is loaded and ready to answer.") }
+                if (ready) { llmReadyAt = System.currentTimeMillis(); llm.writeConf(prefs.llmKey, true); llmUpdate { it.copy(ready = true, busy = "") }; log("llm: ready on :${Config.LLM_PORT}"); Telemetry.event("llm", "Model ready") }
                 while (isActive && llm.alive) delay(2000)
                 llm.writeConf(prefs.llmKey, false)
                 if (!isActive) break
                 llmUpdate { it.copy(ready = false, busy = "Restarting") }
-                log("llm: exited; restarting in ${backoff / 1000}s", Lvl.WARN); Telemetry.event("problem", "The AI model stopped unexpectedly. It will be started again automatically.")
+                log("llm: exited; restarting in ${backoff / 1000}s", Lvl.WARN); Telemetry.event("problem", "Model crashed")
                 delay(backoff)
                 backoff = if (System.currentTimeMillis() - t0 > 60_000) 3_000 else minOf(backoff * 2, 60_000)
             }
@@ -165,7 +167,7 @@ class HostService : Service() {
         if (state.value.llm.ready) return r("ready")
         if (llmJob?.isActive == true) return r("starting")
         if (prefs.llmModel.isEmpty() || !java.io.File(LlamaManager.modelsDir, prefs.llmModel).exists()) return r("nomodel", "No AI model is selected on the host phone.")
-        log("llm: a question arrived; starting the model on demand"); Telemetry.event("llm", "A question arrived, so the AI model was started on demand.")
+        log("llm: a question arrived; starting the model on demand"); Telemetry.event("llm", "Model woke up")
         startLlm()
         return if (llmJob?.isActive == true) r("starting") else r("failed", state.value.llm.error.ifEmpty { "The AI model could not start." })
     }
@@ -179,7 +181,7 @@ class HostService : Service() {
         val busy = (use?.optInt("inflight") ?: 0) > 0 && now - (use?.optLong("t") ?: 0L) < 15 * 60_000   // ignore a stale count left by a crash
         if (!busy && last > 0 && now - last >= LLM_IDLE_MS) {
             log("llm: no questions for 10 minutes; stopping the model to save battery and memory")
-            Telemetry.event("llm", "The AI model was stopped after 10 minutes without questions. It starts again by itself when someone asks.")
+            Telemetry.event("llm", "Model idle stop")
             stopLlm()
         }
     }
@@ -189,7 +191,7 @@ class HostService : Service() {
         llmJob?.cancel(); llmJob = null
         llm.stop(); llm.writeConf(prefs.llmKey, false)
         llmUpdate { it.copy(running = false, ready = false, busy = "") }
-        log("llm: stopped"); Telemetry.event("llm", "The AI model was stopped.")
+        log("llm: stopped"); Telemetry.event("llm", "Model stopped")
     }
 
     private fun llmHealthy() = runCatching {
@@ -205,7 +207,7 @@ class HostService : Service() {
             log("llm: downloading $name")
             try {
                 val f = LlamaManager.download(url, { d, t -> llmUpdate { s -> s.copy(dlDone = d, dlTotal = t) } }, { !isActive })
-                log("llm: downloaded ${f.name} (${LlamaManager.sizeText(f.length())})"); Telemetry.event("llm", "Finished downloading the model ${f.name} (${LlamaManager.sizeText(f.length())}).")
+                log("llm: downloaded ${f.name} (${LlamaManager.sizeText(f.length())})"); Telemetry.event("llm", "Downloaded ${f.name}")
                 llmUpdate { it.copy(dlName = "") }
             } catch (e: CancellationException) {
                 log("llm: download cancelled (partial file kept, will resume)", Lvl.WARN); llmUpdate { it.copy(dlName = "") }
@@ -234,7 +236,7 @@ class HostService : Service() {
         status("Starting server")
         repeat(2) { attempt ->
             NodeService.start(this)
-            repeat(45) { if (portOpen()) { log("Node server is up on :${Config.SERVER_PORT}"); Telemetry.event("info", "The website server started and is answering."); state.update { it.copy(nodeUp = true, serverStartedAt = System.currentTimeMillis()) }; return }; delay(1000) }
+            repeat(45) { if (portOpen()) { log("Node server is up on :${Config.SERVER_PORT}"); Telemetry.event("info", "Server started"); state.update { it.copy(nodeUp = true, serverStartedAt = System.currentTimeMillis()) }; return }; delay(1000) }
             log("Node did not come up (attempt ${attempt + 1}); restarting its process")
             NodeService.stop(this); delay(2000)
         }
@@ -247,7 +249,7 @@ class HostService : Service() {
         tunnel.start { got.complete(it) }
         val url = withTimeoutOrNull(90_000) { got.await() }
         if (url == null) { log("No tunnel URL after 90s; retrying"); tunnel.stop(); delay(5000); return }
-        log("Tunnel URL: $url"); Telemetry.event("tunnel", "A new public address was created (${url.removePrefix("https://").substringBefore(".")}).")
+        log("Tunnel URL: $url"); Telemetry.event("tunnel", "New tunnel ${url.removePrefix("https://").substringBefore(".")}")
         state.update { it.copy(tunnelUrl = url) }
         // Publish only once cloudflared is connected to Cloudflare, so apps never get an address that isn't live yet.
         // Cloudflare can take several minutes to register a new name. While cloudflared is connected, keep waiting for it
@@ -257,19 +259,19 @@ class HostService : Service() {
             if (waited >= (if (tunnel.ready()) DNS_WAIT_S else CONNECT_WAIT_S)) break
             delay(3000); waited += 3
         }
-        if (!(tunnel.ready() && tunnel.dnsLive())) { log("Tunnel never became ready; retrying"); Telemetry.event("problem", "The new public address never went live (Cloudflare did not register it). Trying again."); tunnel.stop(); state.update { it.copy(tunnelUrl = null) }; delay(15_000); return }
+        if (!(tunnel.ready() && tunnel.dnsLive())) { log("Tunnel never became ready; retrying"); Telemetry.event("problem", "Tunnel not registered"); tunnel.stop(); state.update { it.copy(tunnelUrl = null) }; delay(15_000); return }
         publishWithRetry(url)
         status("Running")
 
         var failures = 0; var tick = 0
         while (currentCoroutineContext().isActive) {
             delay(5000); tick++
-            if (!tunnel.alive) { log("cloudflared exited"); Telemetry.event("problem", "The internet tunnel stopped unexpectedly. A new one is being created."); break }
-            if (nodeRestartRequested) { nodeRestartRequested = false; Telemetry.event("restart", "The website server was restarted on request."); NodeService.stop(this); delay(1500); ensureNode() }
-            if (tunnelRestartRequested) { tunnelRestartRequested = false; log("Restarting the tunnel for a new public URL"); Telemetry.event("tunnel", "The internet tunnel is being restarted to get a new public address."); break }
-            if (!portOpen()) { log("Node down; restarting"); Telemetry.event("restart", "The website server stopped answering, so it was restarted automatically."); state.update { it.copy(nodeUp = false) }; ensureNode() }
+            if (!tunnel.alive) { log("cloudflared exited"); Telemetry.event("problem", "Tunnel exited"); break }
+            if (nodeRestartRequested) { nodeRestartRequested = false; Telemetry.event("restart", "Server restarted"); NodeService.stop(this); delay(1500); ensureNode() }
+            if (tunnelRestartRequested) { tunnelRestartRequested = false; log("Restarting the tunnel for a new public URL"); Telemetry.event("tunnel", "Tunnel restarting"); break }
+            if (!portOpen()) { log("Node down; restarting"); Telemetry.event("restart", "Server auto-restarted"); state.update { it.copy(nodeUp = false) }; ensureNode() }
             if (tick % 6 == 0 && state.value.online) { // every ~30s
-                if (tunnel.ready()) failures = 0 else if (++failures >= 3) { log("Tunnel unreachable 3x; restarting it"); Telemetry.event("problem", "The public address stopped answering. A new tunnel is being created."); break }
+                if (tunnel.ready()) failures = 0 else if (++failures >= 3) { log("Tunnel unreachable 3x; restarting it"); Telemetry.event("problem", "Tunnel unreachable"); break }
             }
         }
         tunnel.stop()
@@ -284,7 +286,7 @@ class HostService : Service() {
                 val r = github.publish(url)
                 prefs.lastPublishedUrl = url
                 state.update { it.copy(publishedUrl = url) }
-                log("GitHub: $r"); Telemetry.event("info", "The new address was saved to GitHub, so your apps can find the server."); return
+                log("GitHub: $r"); Telemetry.event("info", "Address published"); return
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { log("Publish failed: ${e.message}", Lvl.ERROR); delay(wait); wait = minOf(wait * 2, 30_000) }
         }
@@ -299,11 +301,11 @@ class HostService : Service() {
                 val remote = repo.remoteVersion()
                 if (remote == null || remote.sha == before) {
                     if (remote != null && prefs.repoDate.isEmpty()) { prefs.repoDate = remote.date; state.update { it.copy(repoDate = remote.date) } }
-                    Telemetry.event("info", "Daily 2 am check: the server code is already the latest version."); status("Running"); return
+                    Telemetry.event("info", "Code up to date"); status("Running"); return
                 }
             }
             val v = repo.download({ log(it) })
-            Telemetry.event(if (v.sha == before) "info" else "update", if (v.sha == before) "Checked for updates: the server code is already the latest version." else "The server code was updated to version ${v.sha.take(7)}.")
+            Telemetry.event(if (v.sha == before) "info" else "update", if (v.sha == before) "Code up to date" else "Code updated ${v.sha.take(7)}")
             prefs.repoSha = v.sha; prefs.repoDate = v.date; state.update { it.copy(repoSha = v.sha, repoDate = v.date) }
             if (v.sha != before || forceRestart) nodeRestartRequested = true
         } catch (e: Exception) { log("Update failed: ${e.message}", Lvl.ERROR) }
@@ -319,9 +321,9 @@ class HostService : Service() {
         val cm = getSystemService(ConnectivityManager::class.java)
         cm.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
             object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(n: Network) { if (!online) Telemetry.event("network", "The internet connection is back."); online = true; state.update { it.copy(online = true) }; log("Network available") }
+                override fun onAvailable(n: Network) { if (!online) Telemetry.event("network", "Internet back"); online = true; state.update { it.copy(online = true) }; log("Network available") }
                 override fun onLost(n: Network) {
-                    online = cm.activeNetwork != null; state.update { it.copy(online = online) }; log("Network lost", Lvl.WARN); if (!online) Telemetry.event("problem", "The internet connection was lost. The server will reconnect by itself.")
+                    online = cm.activeNetwork != null; state.update { it.copy(online = online) }; log("Network lost", Lvl.WARN); if (!online) Telemetry.event("problem", "Internet lost")
                 }
             })
     }
@@ -356,7 +358,7 @@ class HostService : Service() {
 
     private fun notification(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("host", "Server status", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("host", "Server", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "host").setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("VPS Host").setContentText(text).setOngoing(true).setContentIntent(open).build()

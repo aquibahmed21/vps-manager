@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import android.content.Context
 
 class Prefs(context: Context) {

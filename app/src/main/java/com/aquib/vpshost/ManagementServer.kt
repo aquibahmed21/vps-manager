@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -100,7 +102,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         val ok = MessageDigest.isEqual(given.toByteArray(), prefs.adminToken.toByteArray())
         if (!ok) synchronized(failures) {
             failures.addLast(now); while (failures.isNotEmpty() && now - failures.first() > 60_000) failures.removeFirst()
-            if (failures.size >= 10) { lockedUntil = now + 60_000; failures.clear(); HostService.addLog("manage: too many wrong tokens; locked for 60 s", Lvl.WARN); Telemetry.event("problem", "Someone entered the wrong admin token too many times. Remote access is locked for one minute.") }
+            if (failures.size >= 10) { lockedUntil = now + 60_000; failures.clear(); HostService.addLog("manage: too many wrong tokens; locked for 60 s", Lvl.WARN); Telemetry.event("problem", "Admin lockout") }
         }
         return ok
     }
@@ -121,25 +123,25 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             r.method == "GET" && p == "/status" -> json(out, 200, status())
             r.method == "GET" && p == "/metrics" -> json(out, 200, Telemetry.query((r.query["hours"]?.toIntOrNull() ?: 24).coerceIn(1, 72)).toJson())
             r.method == "GET" && p == "/logs" -> json(out, 200, logs(r.query["source"] ?: "app", (r.query["n"]?.toIntOrNull() ?: 200).coerceIn(1, 1000)))
-            r.method == "POST" && p == "/server/start" -> { remote("started the server"); HostService.start(ctx); ok(out) }
-            r.method == "POST" && p == "/server/stop" -> { remote("stopped the server"); HostService.stop(ctx); ok(out) }
-            r.method == "POST" && p == "/server/update" -> { remote("asked the server to check for code updates"); HostService.update(ctx); ok(out) }
-            r.method == "POST" && p == "/server/restart-node" -> { remote("restarted the website server"); HostService.nodeRestartRequested = true; ok(out) }
+            r.method == "POST" && p == "/server/start" -> { remote("server started"); HostService.start(ctx); ok(out) }
+            r.method == "POST" && p == "/server/stop" -> { remote("server stopped"); HostService.stop(ctx); ok(out) }
+            r.method == "POST" && p == "/server/update" -> { remote("update check"); HostService.update(ctx); ok(out) }
+            r.method == "POST" && p == "/server/restart-node" -> { remote("node restart"); HostService.nodeRestartRequested = true; ok(out) }
             // Full restart: Node again, then a brand-new tunnel (new URL, published to the pointer). The reply goes out first.
-            r.method == "POST" && p == "/server/restart-all" -> { remote("asked for a full restart with a new public address"); HostService.nodeRestartRequested = true; HostService.tunnelRestartRequested = true; ok(out) }
+            r.method == "POST" && p == "/server/restart-all" -> { remote("full restart"); HostService.nodeRestartRequested = true; HostService.tunnelRestartRequested = true; ok(out) }
             r.method == "GET" && p == "/llm/models" -> json(out, 200, llmModels())
             r.method == "POST" && p == "/llm/select" -> {
                 val name = r.json().optString("model")
                 if (LlamaManager.models().none { it.name == name }) err(out, 404, "No such model") else { prefs.llmModel = name; ok(out) }
             }
             r.method == "POST" && p == "/llm/start" -> {
-                remote("started the AI model")
+                remote("model started")
                 val b = r.json(); if (b.has("ctx")) prefs.llmCtx = b.getInt("ctx").coerceIn(256, 131072); if (b.has("threads")) prefs.llmThreads = b.getInt("threads").coerceIn(1, 16)
                 if (b.optString("model").isNotEmpty()) prefs.llmModel = b.getString("model")
                 HostService.llmStart(ctx); ok(out)
             }
             r.method == "POST" && p == "/llm/wake" -> json(out, 200, HostService.llmWake())
-            r.method == "POST" && p == "/llm/stop" -> { remote("stopped the AI model"); HostService.llmStop(ctx); ok(out) }
+            r.method == "POST" && p == "/llm/stop" -> { remote("model stopped"); HostService.llmStop(ctx); ok(out) }
             r.method == "POST" && p == "/llm/download" -> { val u = r.json().optString("url"); if (!u.startsWith("http")) err(out, 400, "url required") else { HostService.download(ctx, u); ok(out) } }
             r.method == "GET" && p == "/fs/list" -> fsList(r, out)
             r.method == "GET" && p == "/fs/read" -> fsRead(r, out)
@@ -150,31 +152,31 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             p.startsWith("/users/") -> {
                 val sub = p.removePrefix("/users/")
                 val (code, text) = OwnerApi.call(prefs, r.method, sub, if (r.body.isEmpty()) null else String(r.body))
-                if (r.method != "GET" && code in 200..299) remote("changed user access (${r.method} ${sub.substringBefore('/')})")
+                if (r.method != "GET" && code in 200..299) remote("users edited")
                 respond(out, code, text.toByteArray())
             }
             r.method == "POST" && p == "/fs/delete" -> fsDelete(r, out)
             r.method == "POST" && p == "/fs/mkdir" -> fsMkdir(r, out)
             r.method == "POST" && p == "/fs/rename" -> fsRename(r, out)
-            r.method == "POST" && p == "/llm/download-cancel" -> { remote("cancelled the model download"); HostService.cancelDownload(ctx); ok(out) }
+            r.method == "POST" && p == "/llm/download-cancel" -> { remote("download cancelled"); HostService.cancelDownload(ctx); ok(out) }
             r.method == "POST" && p == "/llm/delete" -> llmDelete(r, out)
             r.method == "POST" && p == "/llm/test" -> json(out, 200, ManageConfig.llmTest(prefs))
             r.method == "GET" && p == "/config" -> json(out, 200, ManageConfig.read(ctx, prefs))
-            r.method == "POST" && p == "/config" -> { val c = ManageConfig.write(ctx, prefs, r.json()); if (c.isNotEmpty()) remote("changed " + c.joinToString(", ")); ok(out) }
+            r.method == "POST" && p == "/config" -> { val c = ManageConfig.write(ctx, prefs, r.json()); if (c.isNotEmpty()) remote("settings changed"); ok(out) }
             r.method == "GET" && p == "/secrets" -> json(out, 200, ManageConfig.secrets(prefs))
             r.method == "POST" && p == "/secrets" -> {
                 val (c, newAdmin) = ManageConfig.writeSecrets(ctx, prefs, r.json())
-                if (c.isNotEmpty()) remote("changed " + c.joinToString(", "))
+                if (c.isNotEmpty()) remote("settings changed")
                 json(out, 200, JSONObject().put("ok", true).apply { newAdmin?.let { put("adminToken", it) } })
             }
             r.method == "POST" && p == "/ice/test" -> json(out, 200, ManageConfig.iceTest(prefs))
             r.method == "POST" && p == "/github/check" -> json(out, 200, ManageConfig.githubCheck(prefs))
             r.method == "GET" && p == "/admin/health" -> nodeProxy(out, "/api/admin/health", false)
-            r.method == "GET" && p == "/admin/backup" -> { remote("downloaded a server backup"); nodeProxy(out, "/api/admin/backup" + if (r.query["files"] == "1") "?files=1" else "", true) }
+            r.method == "GET" && p == "/admin/backup" -> { remote("backup downloaded"); nodeProxy(out, "/api/admin/backup" + if (r.query["files"] == "1") "?files=1" else "", true) }
             else -> err(out, 404, "Unknown endpoint: ${r.method} ${r.path}")
         }
     }
-    private fun remote(what: String) = Telemetry.event("remote", "The Monitor app $what.")
+    private fun remote(what: String) = Telemetry.event("remote", "Monitor: $what")
     private fun ok(out: OutputStream) = json(out, 200, JSONObject().put("ok", true))
 
     private fun status(): JSONObject {
@@ -221,7 +223,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         if (st.running && (st.model == name || f.name.contains("mmproj", true))) return err(out, 400, "Stop the AI model first")
         f.delete(); File(f.path + ".part").delete()
         if (prefs.llmModel == name) prefs.llmModel = ""
-        remote("deleted the model $name"); ok(out)
+        remote("model deleted"); ok(out)
     }
 
     /** Asks the local Node server for an admin route as its owner and passes the answer through (streamed for big downloads). */
@@ -316,13 +318,13 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         if (protectedPath(f)) return err(out, 403, "Refusing to delete the storage root or system folders")
         val done = if (f.isDirectory) f.deleteRecursively() else f.delete()
         HostService.addLog("manage: deleted ${f.path}" + if (done) "" else " (failed)", if (done) Lvl.WARN else Lvl.ERROR)
-        Telemetry.event(if (done) "remote" else "problem", if (done) "The Monitor app deleted ${if (f.isDirectory) "the folder" else "the file"} ${f.name}." else "The Monitor app tried to delete ${f.name}, but it could not be removed.")
+        Telemetry.event(if (done) "remote" else "problem", if (done) "Deleted ${f.name}" else "Delete failed ${f.name}")
         if (done) ok(out) else err(out, 500, "Could not delete (in use or permission denied)")
     }
 
     private fun fsMkdir(r: Req, out: OutputStream) {
         val f = resolve(r.json().optString("path")); if (protectedPath(f)) return err(out, 403, "Not allowed here")
-        if (f.mkdirs() || f.isDirectory) { Telemetry.event("remote", "The Monitor app created the folder ${f.name}."); ok(out) } else err(out, 500, "Could not create folder")
+        if (f.mkdirs() || f.isDirectory) { Telemetry.event("remote", "Created ${f.name}"); ok(out) } else err(out, 500, "Could not create folder")
     }
 
     private fun fsRename(r: Req, out: OutputStream) {
@@ -330,7 +332,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
         if (!f.exists()) return err(out, 404, "Not found")
         if (protectedPath(f) || protectedPath(to)) return err(out, 403, "Not allowed here")
         if (to.exists()) return err(out, 400, "Target already exists")
-        if (f.renameTo(to)) { Telemetry.event("remote", "The Monitor app renamed ${f.name} to ${to.name}."); ok(out) } else err(out, 500, "Could not rename")
+        if (f.renameTo(to)) { Telemetry.event("remote", "Renamed ${f.name}"); ok(out) } else err(out, 500, "Could not rename")
     }
 
     /** Saves edited text (e.g. a .json file) from the Monitor: written to a temp file then renamed, so a dropped connection can't leave half a file. */
@@ -344,7 +346,7 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             if (!tmp.renameTo(f)) { f.writeText(b.getString("text")); tmp.delete() }
         } catch (e: Exception) { tmp.delete(); return err(out, 500, "Could not save: ${e.message}") }
         HostService.addLog("manage: edited ${f.path}", Lvl.WARN)
-        Telemetry.event("remote", "The Monitor app edited the file ${f.name}.")
+        Telemetry.event("remote", "Edited ${f.name}")
         ok(out)
     }
 
@@ -357,15 +359,15 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             when {
                 r.method == "GET" && p == "/db/tables" -> json(out, 200, DbTools.tables(f))
                 r.method == "GET" && p == "/db/rows" -> json(out, 200, DbTools.rows(f, table, (r.query["limit"]?.toIntOrNull() ?: 50).coerceIn(1, 200), (r.query["offset"]?.toIntOrNull() ?: 0).coerceAtLeast(0)))
-                r.method == "POST" && p == "/db/update" -> { DbTools.update(f, table, b.getLong("rowid"), b.getJSONObject("values")); dbLog(f, "edited a row in $table"); ok(out) }
-                r.method == "POST" && p == "/db/insert" -> { val id = DbTools.insert(f, table, b.optJSONObject("values") ?: JSONObject()); dbLog(f, "added a row to $table"); json(out, 200, JSONObject().put("ok", true).put("rowid", id)) }
-                r.method == "POST" && p == "/db/delete" -> { DbTools.delete(f, table, b.getLong("rowid")); dbLog(f, "deleted a row from $table"); ok(out) }
-                r.method == "POST" && p == "/db/sql" -> { val res = DbTools.sql(f, b.optString("sql")); if (res.has("ok")) dbLog(f, "ran an SQL statement"); json(out, 200, res) }
+                r.method == "POST" && p == "/db/update" -> { DbTools.update(f, table, b.getLong("rowid"), b.getJSONObject("values")); dbLog(f, "row edited"); ok(out) }
+                r.method == "POST" && p == "/db/insert" -> { val id = DbTools.insert(f, table, b.optJSONObject("values") ?: JSONObject()); dbLog(f, "row added"); json(out, 200, JSONObject().put("ok", true).put("rowid", id)) }
+                r.method == "POST" && p == "/db/delete" -> { DbTools.delete(f, table, b.getLong("rowid")); dbLog(f, "row deleted"); ok(out) }
+                r.method == "POST" && p == "/db/sql" -> { val res = DbTools.sql(f, b.optString("sql")); if (res.has("ok")) dbLog(f, "SQL run"); json(out, 200, res) }
                 else -> err(out, 404, "Unknown endpoint")
             }
         } catch (e: DbTools.Bad) { err(out, e.code, e.message ?: "Bad request") }
         catch (e: Exception) { err(out, 400, e.message ?: "Database error") }
     }
 
-    private fun dbLog(f: File, what: String) { HostService.addLog("manage: $what in ${f.path}", Lvl.WARN); Telemetry.event("remote", "The Monitor app $what in ${f.name}.") }
+    private fun dbLog(f: File, what: String) { HostService.addLog("manage: $what in ${f.path}", Lvl.WARN); Telemetry.event("remote", "Monitor: $what ${f.name}") }
 }

@@ -1,5 +1,7 @@
 package com.aquib.vpshost
 
+import com.aquib.vpsui.*
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -114,9 +116,9 @@ class BatteryGuardService : Service() {
         var lastBeep = 0L
         while (currentCoroutineContext().isActive) {
             val s = read(); state.value = s
-            if (lastCharging != null && lastCharging != s.charging) Telemetry.event("battery", if (s.charging) "The charger was connected (battery ${s.level}%)." else "The charger was disconnected (battery ${s.level}%).")
+            if (lastCharging != null && lastCharging != s.charging) Telemetry.event("battery", if (s.charging) "Charger connected ${s.level}%" else "Charger removed ${s.level}%")
             lastCharging = s.charging
-            if (s.beepEverySec != lastTier) { if (s.beepEverySec > 0 && s.beepEverySec < (if (lastTier == 0) Int.MAX_VALUE else lastTier)) Telemetry.event("battery", "The battery is low (${s.level}%). The alarm will beep every ${s.beepEverySec} seconds until it is charged."); lastTier = s.beepEverySec }
+            if (s.beepEverySec != lastTier) { if (s.beepEverySec > 0 && s.beepEverySec < (if (lastTier == 0) Int.MAX_VALUE else lastTier)) Telemetry.event("battery", "Battery low ${s.level}%"); lastTier = s.beepEverySec }
             if (s.beepEverySec == 0) {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
                 lastBeep = 0
