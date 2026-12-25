@@ -156,6 +156,21 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
             r.method == "POST" && p == "/fs/delete" -> fsDelete(r, out)
             r.method == "POST" && p == "/fs/mkdir" -> fsMkdir(r, out)
             r.method == "POST" && p == "/fs/rename" -> fsRename(r, out)
+            r.method == "POST" && p == "/llm/download-cancel" -> { remote("cancelled the model download"); HostService.cancelDownload(ctx); ok(out) }
+            r.method == "POST" && p == "/llm/delete" -> llmDelete(r, out)
+            r.method == "POST" && p == "/llm/test" -> json(out, 200, ManageConfig.llmTest(prefs))
+            r.method == "GET" && p == "/config" -> json(out, 200, ManageConfig.read(ctx, prefs))
+            r.method == "POST" && p == "/config" -> { val c = ManageConfig.write(ctx, prefs, r.json()); if (c.isNotEmpty()) remote("changed " + c.joinToString(", ")); ok(out) }
+            r.method == "GET" && p == "/secrets" -> json(out, 200, ManageConfig.secrets(prefs))
+            r.method == "POST" && p == "/secrets" -> {
+                val (c, newAdmin) = ManageConfig.writeSecrets(ctx, prefs, r.json())
+                if (c.isNotEmpty()) remote("changed " + c.joinToString(", "))
+                json(out, 200, JSONObject().put("ok", true).apply { newAdmin?.let { put("adminToken", it) } })
+            }
+            r.method == "POST" && p == "/ice/test" -> json(out, 200, ManageConfig.iceTest(prefs))
+            r.method == "POST" && p == "/github/check" -> json(out, 200, ManageConfig.githubCheck(prefs))
+            r.method == "GET" && p == "/admin/health" -> nodeProxy(out, "/api/admin/health", false)
+            r.method == "GET" && p == "/admin/backup" -> { remote("downloaded a server backup"); nodeProxy(out, "/api/admin/backup" + if (r.query["files"] == "1") "?files=1" else "", true) }
             else -> err(out, 404, "Unknown endpoint: ${r.method} ${r.path}")
         }
     }
@@ -194,7 +209,35 @@ class ManagementServer(private val ctx: Context, private val prefs: Prefs) {
     private fun llmModels(): JSONObject {
         val a = JSONArray(); LlamaManager.models().forEach { a.put(JSONObject().put("name", it.name).put("size", it.length())) }
         val v = JSONArray(); LlamaManager.visionFiles().forEach { v.put(JSONObject().put("name", it.name).put("size", it.length())) }
+        val sug = JSONArray(); SUGGESTED.forEach { sug.put(JSONObject().put("name", it.name).put("size", it.size).put("url", it.url)) }
         return JSONObject().put("models", a).put("vision", v).put("selected", prefs.llmModel).put("ctx", prefs.llmCtx).put("threads", prefs.llmThreads)
+            .put("suggested", sug).put("auto", prefs.llmAuto).put("requireKey", prefs.llmRequireKey).put("dir", LlamaManager.modelsDir.path)
+    }
+
+    private fun llmDelete(r: Req, out: OutputStream) {
+        val name = r.json().optString("name")
+        val f = (LlamaManager.models() + LlamaManager.visionFiles()).firstOrNull { it.name == name } ?: return err(out, 404, "No such model")
+        val st = HostService.state.value.llm
+        if (st.running && (st.model == name || f.name.contains("mmproj", true))) return err(out, 400, "Stop the AI model first")
+        f.delete(); File(f.path + ".part").delete()
+        if (prefs.llmModel == name) prefs.llmModel = ""
+        remote("deleted the model $name"); ok(out)
+    }
+
+    /** Asks the local Node server for an admin route as its owner and passes the answer through (streamed for big downloads). */
+    private fun nodeProxy(out: OutputStream, target: String, stream: Boolean) {
+        val c = java.net.URL("http://127.0.0.1:${Config.SERVER_PORT}$target").openConnection() as java.net.HttpURLConnection
+        try {
+            c.connectTimeout = 5000; c.readTimeout = 600_000
+            c.setRequestProperty("X-Owner-Key", prefs.ownerKey)
+            val code = c.responseCode
+            val body = if (code in 200..299) c.inputStream else c.errorStream
+            if (!stream || code !in 200..299) { respond(out, code, body?.readBytes() ?: ByteArray(0)); return }
+            val head = StringBuilder("HTTP/1.1 200 OK\r\nContent-Type: ${c.contentType ?: "application/octet-stream"}\r\nCache-Control: no-store\r\nConnection: close\r\n")
+            c.getHeaderField("Content-Disposition")?.let { head.append("Content-Disposition: $it\r\n") }
+            out.write((head.toString() + "\r\n").toByteArray())
+            body.use { it.copyTo(out, 64 * 1024) }; out.flush()
+        } finally { c.disconnect() }
     }
 
     // ---------------- files ----------------

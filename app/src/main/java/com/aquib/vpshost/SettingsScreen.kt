@@ -133,12 +133,12 @@ private fun CategoryRow(label: String, icon: ImageVector, subtitle: String, onCl
 
 // ── ICE data types ────────────────────────────────────────────────────────────
 
-private data class TurnEntry(val urls: String, val username: String = "", val credential: String = "")
+internal data class TurnEntry(val urls: String, val username: String = "", val credential: String = "")
 private data class IcePreset(val name: String, val obj: JSONObject, val selected: Boolean = false)
 
 // ── ICE config JSON helpers ───────────────────────────────────────────────────
 
-private fun parseStunJson(json: String): MutableList<String> {
+internal fun parseStunJson(json: String): MutableList<String> {
     if (json.isBlank()) return mutableListOf()
     return try {
         val arr = JSONArray(json)
@@ -146,7 +146,7 @@ private fun parseStunJson(json: String): MutableList<String> {
     } catch (_: Exception) { mutableListOf() }
 }
 
-private fun parseTurnJson(json: String): MutableList<TurnEntry> {
+internal fun parseTurnJson(json: String): MutableList<TurnEntry> {
     if (json.isBlank()) return mutableListOf()
     return try {
         val arr = JSONArray(json)
@@ -183,7 +183,7 @@ private fun iceConfigToJson(prefs: Prefs): String = JSONObject().apply {
  * Handles both new array format and legacy single-field format.
  * Returns counts of newly added STUN and TURN entries.
  */
-private fun mergeIcePreset(
+internal fun mergeIcePreset(
     obj: JSONObject,
     stunList: MutableList<String>,
     turnList: MutableList<TurnEntry>,

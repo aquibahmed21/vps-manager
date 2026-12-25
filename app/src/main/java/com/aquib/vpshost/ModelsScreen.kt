@@ -32,8 +32,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-private class Suggested(val name: String, val size: String, val url: String)
-private val SUGGESTED = listOf(
+internal class Suggested(val name: String, val size: String, val url: String)
+internal val SUGGESTED = listOf(
     Suggested("Gemma 4 E2B (Q4_K_M)", "3.1 GB", "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf"),
     Suggested("Gemma 4 E2B vision add-on (read images)", "0.6 GB", "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/mmproj-gemma-4-E2B-it-Q8_0.gguf"),
     Suggested("Qwen 2.5 0.5B (Q4_K_M)", "0.5 GB", "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"),
@@ -207,7 +207,7 @@ fun ModelsScreen(testProbe: Probe) {
 }
 
 /** One chat completion through the same path a client would use (the tunnel when it exists). */
-private suspend fun testPrompt(base: String, key: String, viaTunnel: Boolean): Outcome = withContext(Dispatchers.IO) {
+internal suspend fun testPrompt(base: String, key: String, viaTunnel: Boolean): Outcome = withContext(Dispatchers.IO) {
     val body = JSONObject().put("max_tokens", 48).put("messages", org.json.JSONArray().put(
         JSONObject().put("role", "user").put("content", "Reply with one short friendly sentence.")))
     val t0 = System.currentTimeMillis()
