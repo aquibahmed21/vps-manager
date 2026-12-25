@@ -267,9 +267,9 @@ class HostService : Service() {
         while (currentCoroutineContext().isActive) {
             delay(5000); tick++
             if (!tunnel.alive) { log("cloudflared exited"); Telemetry.event("problem", "Tunnel exited"); break }
-            if (nodeRestartRequested) { nodeRestartRequested = false; Telemetry.event("restart", "Server restarted"); NodeService.stop(this); delay(1500); ensureNode() }
+            if (nodeRestartRequested) { nodeRestartRequested = false; Telemetry.event("restart", "Server restarted"); NodeService.stop(this); delay(1500); ensureNode(); status("Running") }
             if (tunnelRestartRequested) { tunnelRestartRequested = false; log("Restarting the tunnel for a new public URL"); Telemetry.event("tunnel", "Tunnel restarting"); break }
-            if (!portOpen()) { log("Node down; restarting"); Telemetry.event("restart", "Server auto-restarted"); state.update { it.copy(nodeUp = false) }; ensureNode() }
+            if (!portOpen()) { log("Node down; restarting"); Telemetry.event("restart", "Server auto-restarted"); state.update { it.copy(nodeUp = false) }; ensureNode(); status("Running") }
             if (tick % 6 == 0 && state.value.online) { // every ~30s
                 if (tunnel.ready()) failures = 0 else if (++failures >= 3) { log("Tunnel unreachable 3x; restarting it"); Telemetry.event("problem", "Tunnel unreachable"); break }
             }
